@@ -5,10 +5,15 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.provider.AlarmClock
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -25,13 +31,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.BatteryStd
 import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,8 +52,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,52 +74,87 @@ import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.sin
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MaterialYouWidgetCard(
     widget: HomeItem.BuiltInWidget,
-    onLongPress: () -> Unit,
+    isHiddenForDrag: Boolean = false,
+    onDragStart: (Offset) -> Unit = {},
+    onDrag: (Offset) -> Unit = {},
+    onDragEnd: () -> Unit = {},
+    onDragCancel: () -> Unit = {},
     onUpdateNote: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     var showNoteEditor by remember { mutableStateOf(false) }
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium),
+        label = "widget_scale"
+    )
+    val boxBounds = remember { arrayOf<androidx.compose.ui.geometry.Rect?>(null) }
 
     Surface(
         modifier = modifier
             .fillMaxSize()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                alpha = if (isHiddenForDrag) 0f else 1f
+            }
+            .onGloballyPositioned { boxBounds[0] = it.boundsInWindow() }
             .clip(RoundedCornerShape(28.dp))
-            .combinedClickable(
-                onClick = {
-                    when (widget.widgetType) {
-                        BuiltInWidgetType.CLOCK_DIGITAL,
-                        BuiltInWidgetType.CLOCK_ANALOG -> {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                )
-                            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null
+            ) {
+                when (widget.widgetType) {
+                    BuiltInWidgetType.CLOCK_DIGITAL,
+                    BuiltInWidgetType.CLOCK_ANALOG -> {
+                        runCatching {
+                            context.startActivity(
+                                Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
                         }
-                        BuiltInWidgetType.CALENDAR_COMPACT -> {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_MAIN)
-                                        .addCategory(Intent.CATEGORY_APP_CALENDAR)
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                )
-                            }
-                        }
-                        BuiltInWidgetType.QUICK_NOTE -> showNoteEditor = true
-                        BuiltInWidgetType.BATTERY_DEVICE -> Unit
                     }
-                },
-                onLongClick = onLongPress
-            ),
+                    BuiltInWidgetType.CALENDAR_COMPACT -> {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_MAIN)
+                                    .addCategory(Intent.CATEGORY_APP_CALENDAR)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
+                    BuiltInWidgetType.QUICK_NOTE -> showNoteEditor = true
+                    BuiltInWidgetType.BATTERY_DEVICE -> Unit
+                }
+            }
+            .pointerInput(widget.id) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { localOffset ->
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val origin = boxBounds[0]?.topLeft ?: Offset.Zero
+                        onDragStart(origin + localOffset)
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        onDrag(dragAmount)
+                    },
+                    onDragEnd = onDragEnd,
+                    onDragCancel = onDragCancel
+                )
+            },
         shape = RoundedCornerShape(28.dp),
         color = when (widget.widgetType) {
-            BuiltInWidgetType.CLOCK_ANALOG -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f)
+            BuiltInWidgetType.CLOCK_ANALOG -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
             BuiltInWidgetType.QUICK_NOTE -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f)
-            else -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.90f)
+            else -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f)
         },
         tonalElevation = 3.dp
     ) {
@@ -122,28 +169,38 @@ fun MaterialYouWidgetCard(
 
     if (showNoteEditor) {
         var draft by remember(widget.noteText) { mutableStateOf(widget.noteText) }
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { showNoteEditor = false },
-            title = { Text("Заметка Material You") },
-            text = {
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Заметка", style = MaterialTheme.typography.titleLarge)
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it },
-                    label = { Text("Текст на виджете") },
-                    maxLines = 3,
-                    shape = RoundedCornerShape(18.dp)
+                    placeholder = { Text("Текст заметки") },
+                    maxLines = 4,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onUpdateNote(draft.ifBlank { "Быстрая заметка..." })
-                    showNoteEditor = false
-                }) { Text("Сохранить") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNoteEditor = false }) { Text("Отмена") }
+                Button(
+                    onClick = {
+                        onUpdateNote(draft.trim())
+                        showNoteEditor = false
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Сохранить") }
             }
-        )
+        }
     }
 }
 
@@ -218,19 +275,6 @@ private fun DigitalPixelClockContent() {
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            Spacer(modifier = Modifier.height(4.dp))
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.tertiaryContainer)
-                    .padding(horizontal = 10.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    text = "Pixel Clock",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer
-                )
-            }
         }
     }
 }
@@ -507,14 +551,13 @@ private fun QuickNoteContent(noteText: String) {
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Заметка",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f)
-            )
-            Text(
-                text = noteText,
+                text = noteText.ifBlank { "Заметка" },
                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                color = if (noteText.isBlank()) {
+                    MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.6f)
+                } else {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                },
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )

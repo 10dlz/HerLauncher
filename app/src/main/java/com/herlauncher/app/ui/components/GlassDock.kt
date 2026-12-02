@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -41,13 +40,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import com.herlauncher.app.icons.IconEngine
+import com.herlauncher.app.icons.IconShapeHelper
 import com.herlauncher.app.model.AppInfo
 import com.herlauncher.app.model.LauncherSettings
 
@@ -58,9 +61,15 @@ fun GlassBottomDock(
     isDark: Boolean,
     blurredBackdrop: ImageBitmap?,
     iconEngine: IconEngine,
+    draggedDockIndex: Int?,
+    hoveredDockSlot: Int?,
+    onDockRowPositioned: (androidx.compose.ui.geometry.Rect) -> Unit,
     getDisplayLabel: (AppInfo) -> String,
     onLaunchApp: (AppInfo, View, Rect?) -> Unit,
-    onLongPressApp: (AppInfo) -> Unit,
+    onDockDragStart: (Int, AppInfo, Offset) -> Unit,
+    onDockDrag: (Offset) -> Unit,
+    onDockDragEnd: () -> Unit,
+    onDockDragCancel: () -> Unit,
     onOpenSearch: () -> Unit,
     onVoiceSearch: () -> Unit,
     onOpenStyle: () -> Unit,
@@ -70,6 +79,8 @@ fun GlassBottomDock(
     val glass = settings.glassDock
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(glass.cornerRadiusDp.dp)
+    val slotCount = maxOf(dockApps.size, if (hoveredDockSlot != null) (dockApps.size + 1).coerceAtMost(5) else dockApps.size).coerceIn(1, 5)
+    val iconShape = remember(settings.iconShape) { IconShapeHelper.toComposeShape(settings.iconShape) }
 
     val containerModifier = if (glass.enabled) {
         val rimBrush = Brush.verticalGradient(
@@ -99,9 +110,8 @@ fun GlassBottomDock(
             .padding(horizontal = 12.dp, vertical = 8.dp)
     }
 
-    Box(modifier = containerModifier) {
+    Box(modifier = modifier.then(containerModifier)) {
         if (glass.enabled) {
-            // Pre-blurred backdrop bitmap (zero live GPU blur cost per frame)
             if (blurredBackdrop != null) {
                 Image(
                     bitmap = blurredBackdrop,
@@ -164,24 +174,49 @@ fun GlassBottomDock(
             Spacer(modifier = Modifier.height(10.dp))
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { onDockRowPositioned(it.boundsInWindow()) },
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                dockApps.take(5).forEach { app ->
-                    AppIconTile(
-                        app = app,
-                        displayLabel = getDisplayLabel(app),
-                        iconEngine = iconEngine,
-                        settings = settings,
-                        isDark = isDark,
-                        showLabel = false,
-                        onWallpaperSurface = !glass.enabled,
-                        iconSize = 52.dp,
-                        onLaunch = { view, rect -> onLaunchApp(app, view, rect) },
-                        onLongPress = { onLongPressApp(app) },
-                        modifier = Modifier.weight(1f)
-                    )
+                for (index in 0 until slotCount) {
+                    val app = dockApps.getOrNull(index)
+                    val isHovered = hoveredDockSlot == index
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(60.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isHovered) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp * settings.iconScale)
+                                    .clip(iconShape)
+                                    .background(scheme.primaryContainer.copy(alpha = 0.55f))
+                                    .border(2.dp, scheme.primary, iconShape)
+                            )
+                        }
+                        if (app != null) {
+                            AppIconTile(
+                                app = app,
+                                displayLabel = getDisplayLabel(app),
+                                iconEngine = iconEngine,
+                                settings = settings,
+                                isDark = isDark,
+                                showLabel = false,
+                                onWallpaperSurface = !glass.enabled,
+                                iconSize = 52.dp,
+                                isHiddenForDrag = draggedDockIndex == index,
+                                onLaunch = { view, rect -> onLaunchApp(app, view, rect) },
+                                onDragStart = { offset -> onDockDragStart(index, app, offset) },
+                                onDrag = onDockDrag,
+                                onDragEnd = onDockDragEnd,
+                                onDragCancel = onDockDragCancel
+                            )
+                        }
+                    }
                 }
             }
 
@@ -258,7 +293,7 @@ private fun GlassSearchPill(
         )
         Spacer(modifier = Modifier.width(10.dp))
         Text(
-            text = "Поиск...",
+            text = "Поиск",
             style = MaterialTheme.typography.bodyLarge,
             color = scheme.onSurfaceVariant,
             modifier = Modifier.weight(1f)

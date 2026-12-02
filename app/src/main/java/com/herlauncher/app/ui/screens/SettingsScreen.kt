@@ -4,6 +4,14 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -134,90 +142,104 @@ fun SettingsScreen(
         onRefreshDefaultHome()
     }
 
-    when (currentPage) {
-        SettingsPage.WALLPAPER_STYLE -> WallpaperAndStyleScreen(
-            settings = settings,
-            isDark = isDark,
-            wallpaperSeeds = wallpaperSeeds,
-            wallpaperBackdrop = wallpaperBackdrop,
-            blurredBackdrop = blurredBackdrop,
-            onBack = {
-                if (initialPage == SettingsPage.WALLPAPER_STYLE) onClose()
-                else currentPage = SettingsPage.MAIN
-            },
-            onSetThemeMode = onSetThemeMode,
-            onSetPaletteSource = onSetPaletteSource,
-            onSetPaletteStyle = onSetPaletteStyle,
-            onSetSeedColor = onSetSeedColor,
-            onSetIconShape = onSetIconShape,
-            onSetIconThemeMode = onSetIconThemeMode,
-            onSetIconScale = onSetIconScale,
-            onSetGridSize = onSetGridSize,
-            onUpdateGlass = onUpdateGlass,
-            onPickWallpaper = onPickWallpaper,
-            onClearCustomWallpaperBg = onClearCustomWallpaperBg
-        )
-
-        SettingsPage.HOME_GESTURES -> HomeAndGesturesSubscreen(
-            settings = settings,
-            onBack = { currentPage = SettingsPage.MAIN },
-            onSetShowAtAGlance = onSetShowAtAGlance,
-            onSetShowWeather = onSetShowWeather,
-            onSetWeatherCity = onSetWeatherCity,
-            onSetShowSearchInDock = onSetShowSearchInDock,
-            onSetShowHomeLabels = onSetShowHomeLabels,
-            onSetSwipeDownNotifications = onSetSwipeDownNotifications,
-            onOpenWidgetsSheet = {
-                onClose()
-                onOpenWidgetsSheet()
+    AnimatedContent(
+        targetState = currentPage,
+        transitionSpec = {
+            if (targetState != SettingsPage.MAIN) {
+                (slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { it / 3 } + fadeIn()) togetherWith
+                    (slideOutHorizontally { -it / 5 } + fadeOut())
+            } else {
+                (slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) { -it / 3 } + fadeIn()) togetherWith
+                    (slideOutHorizontally { it / 5 } + fadeOut())
             }
-        )
+        },
+        label = "settings_page_anim"
+    ) { page ->
+        when (page) {
+            SettingsPage.WALLPAPER_STYLE -> WallpaperAndStyleScreen(
+                settings = settings,
+                isDark = isDark,
+                wallpaperSeeds = wallpaperSeeds,
+                wallpaperBackdrop = wallpaperBackdrop,
+                blurredBackdrop = blurredBackdrop,
+                onBack = {
+                    if (initialPage == SettingsPage.WALLPAPER_STYLE) onClose()
+                    else currentPage = SettingsPage.MAIN
+                },
+                onSetThemeMode = onSetThemeMode,
+                onSetPaletteSource = onSetPaletteSource,
+                onSetPaletteStyle = onSetPaletteStyle,
+                onSetSeedColor = onSetSeedColor,
+                onSetIconShape = onSetIconShape,
+                onSetIconThemeMode = onSetIconThemeMode,
+                onSetIconScale = onSetIconScale,
+                onSetGridSize = onSetGridSize,
+                onUpdateGlass = onUpdateGlass,
+                onPickWallpaper = onPickWallpaper,
+                onClearCustomWallpaperBg = onClearCustomWallpaperBg
+            )
 
-        SettingsPage.ICON_PACKS -> IconPacksSubscreen(
-            settings = settings,
-            iconPacks = iconPacks,
-            onBack = { currentPage = SettingsPage.MAIN },
-            onRefreshPacks = onRefreshIconPacks,
-            onSelectPack = onSetActiveIconPack,
-            onOpenWallpaperStyle = { currentPage = SettingsPage.WALLPAPER_STYLE }
-        )
-
-        SettingsPage.DRAWER_HIDDEN -> DrawerAndHiddenSubscreen(
-            settings = settings,
-            allApps = allApps,
-            getDisplayLabel = getDisplayLabel,
-            onBack = { currentPage = SettingsPage.MAIN },
-            onSetShowSuggestedApps = onSetShowSuggestedApps,
-            onSetShowDrawerLabels = onSetShowDrawerLabels,
-            onToggleHiddenApp = onToggleHiddenApp
-        )
-
-        SettingsPage.BACKUP -> BackupSubscreen(
-            onBack = { currentPage = SettingsPage.MAIN },
-            onExportBackup = onExportBackup,
-            onImportBackup = onImportBackup,
-            onResetLayout = onResetLayout
-        )
-
-        SettingsPage.MAIN -> PixelSettingsMainScreen(
-            isDark = isDark,
-            isDefaultHome = isDefaultHome,
-            onBack = onClose,
-            onLaunchDefaultHome = {
-                runCatching {
-                    defaultHomeLauncher.launch(onRequestDefaultHomeIntent())
-                }.onFailure {
-                    runCatching {
-                        defaultHomeLauncher.launch(Intent(android.provider.Settings.ACTION_HOME_SETTINGS))
-                    }
+            SettingsPage.HOME_GESTURES -> HomeAndGesturesSubscreen(
+                settings = settings,
+                onBack = { currentPage = SettingsPage.MAIN },
+                onSetShowAtAGlance = onSetShowAtAGlance,
+                onSetShowWeather = onSetShowWeather,
+                onSetWeatherCity = onSetWeatherCity,
+                onSetShowSearchInDock = onSetShowSearchInDock,
+                onSetShowHomeLabels = onSetShowHomeLabels,
+                onSetSwipeDownNotifications = onSetSwipeDownNotifications,
+                onOpenWidgetsSheet = {
+                    onClose()
+                    onOpenWidgetsSheet()
                 }
-            },
-            onNavigate = { currentPage = it },
-            onOpenWidgets = {
-                onClose()
-                onOpenWidgetsSheet()
-            }
-        )
+            )
+
+            SettingsPage.ICON_PACKS -> IconPacksSubscreen(
+                settings = settings,
+                iconPacks = iconPacks,
+                onBack = { currentPage = SettingsPage.MAIN },
+                onRefreshPacks = onRefreshIconPacks,
+                onSelectPack = onSetActiveIconPack,
+                onOpenWallpaperStyle = { currentPage = SettingsPage.WALLPAPER_STYLE }
+            )
+
+            SettingsPage.DRAWER_HIDDEN -> DrawerAndHiddenSubscreen(
+                settings = settings,
+                allApps = allApps,
+                getDisplayLabel = getDisplayLabel,
+                onBack = { currentPage = SettingsPage.MAIN },
+                onSetShowSuggestedApps = onSetShowSuggestedApps,
+                onSetShowDrawerLabels = onSetShowDrawerLabels,
+                onToggleHiddenApp = onToggleHiddenApp
+            )
+
+            SettingsPage.BACKUP -> BackupSubscreen(
+                onBack = { currentPage = SettingsPage.MAIN },
+                onExportBackup = onExportBackup,
+                onImportBackup = onImportBackup,
+                onResetLayout = onResetLayout
+            )
+
+            SettingsPage.MAIN -> PixelSettingsMainScreen(
+                isDark = isDark,
+                isDefaultHome = isDefaultHome,
+                onBack = onClose,
+                onLaunchDefaultHome = {
+                    runCatching {
+                        defaultHomeLauncher.launch(onRequestDefaultHomeIntent())
+                    }.onFailure {
+                        runCatching {
+                            defaultHomeLauncher.launch(Intent(android.provider.Settings.ACTION_HOME_SETTINGS))
+                        }
+                    }
+                },
+                onNavigate = { currentPage = it },
+                onOpenWidgets = {
+                    onClose()
+                    onOpenWidgetsSheet()
+                }
+            )
+        }
     }
 }
 
@@ -245,37 +267,37 @@ private fun PixelSettingsMainScreen(
             SettingEntry(
                 icon = Icons.Outlined.Palette,
                 title = "Обои и стиль",
-                subtitle = "Цвета Material You, стеклянная панель, иконки, сетка",
+                subtitle = "Палитра, стеклянная панель, значки, сетка",
                 onClick = { onNavigate(SettingsPage.WALLPAPER_STYLE) }
             ),
             SettingEntry(
                 icon = Icons.Outlined.Home,
-                title = "Главный экран и жесты",
-                subtitle = "Самое главное, погода, поиск, шторка уведомлений",
+                title = "Главный экран",
+                subtitle = "Самое главное, погода, поиск, жесты",
                 onClick = { onNavigate(SettingsPage.HOME_GESTURES) }
             ),
             SettingEntry(
                 icon = Icons.Outlined.Apps,
-                title = "Значки и Icon Packs",
-                subtitle = "Тематика Android 13, авто-перекраска, наборы значков",
+                title = "Наборы значков",
+                subtitle = "Сторонние Icon Packs и стиль",
                 onClick = { onNavigate(SettingsPage.ICON_PACKS) }
             ),
             SettingEntry(
                 icon = Icons.Outlined.Visibility,
                 title = "Меню приложений",
-                subtitle = "Рекомендуемые приложения, подписи, скрытые",
+                subtitle = "Рекомендации, подписи, скрытые",
                 onClick = { onNavigate(SettingsPage.DRAWER_HIDDEN) }
             ),
             SettingEntry(
                 icon = Icons.Outlined.Widgets,
-                title = "Виджеты Material You",
-                subtitle = "Часы Pixel, аналоговый циферблат, календарь, заметка",
+                title = "Виджеты",
+                subtitle = "Часы, календарь, батарея, заметка",
                 onClick = onOpenWidgets
             ),
             SettingEntry(
                 icon = Icons.Outlined.Backup,
-                title = "Резервная копия и сброс",
-                subtitle = "Экспорт и импорт раскладки, сброс рабочего стола",
+                title = "Резервная копия",
+                subtitle = "Экспорт, импорт и сброс сетки",
                 onClick = { onNavigate(SettingsPage.BACKUP) }
             )
         )
@@ -298,12 +320,11 @@ private fun PixelSettingsMainScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp)
     ) {
-        // Top row with back button and Pixel-style badge
+        // Top row with back button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
@@ -311,19 +332,6 @@ private fun PixelSettingsMainScreen(
                     imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                     contentDescription = "Назад",
                     tint = scheme.onSurface
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(scheme.primaryContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "HL",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = scheme.onPrimaryContainer
                 )
             }
         }
@@ -371,16 +379,16 @@ private fun PixelSettingsMainScreen(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (!isDefaultHome) "Завершите настройку" else "HerLauncher • Pixel 13",
+                        text = if (!isDefaultHome) "Завершите настройку" else "HerLauncher",
                         style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
                         color = bannerFg
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = if (!isDefaultHome) {
-                            "Сделайте HerLauncher главным экраном по умолчанию"
+                            "Сделайте HerLauncher главным экраном"
                         } else {
-                            "Нажмите, чтобы настроить цвета Material You и стеклянный док"
+                            "Обои, цвета и стеклянная панель"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = bannerFg.copy(alpha = 0.86f)
@@ -415,7 +423,7 @@ private fun PixelSettingsMainScreen(
                 Box(modifier = Modifier.weight(1f)) {
                     if (searchQuery.isEmpty()) {
                         Text(
-                            text = "Поиск по настройкам...",
+                            text = "Поиск по настройкам",
                             style = MaterialTheme.typography.bodyLarge,
                             color = scheme.onSurfaceVariant
                         )
@@ -565,14 +573,7 @@ private fun IconPacksSubscreen(
     onOpenWallpaperStyle: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    SubscreenScaffold(title = "Значки и Icon Packs", onBack = onBack) {
-        Text(
-            text = "Установленные наборы значков (Lawnicons, Pix Material You и др.)",
-            style = MaterialTheme.typography.bodyMedium,
-            color = scheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-
+    SubscreenScaffold(title = "Наборы значков", onBack = onBack) {
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = scheme.surfaceContainerLow,
@@ -580,8 +581,8 @@ private fun IconPacksSubscreen(
         ) {
             Column(modifier = Modifier.padding(8.dp)) {
                 PackRow(
-                    title = "Системные + Движок HerLauncher",
-                    subtitle = "Использовать встроенную стилизацию Material You",
+                    title = "Системные значки",
+                    subtitle = "Встроенное оформление Material You",
                     selected = settings.activeIconPackPackage == null,
                     onClick = { onSelectPack(null) }
                 )
@@ -599,7 +600,7 @@ private fun IconPacksSubscreen(
         if (iconPacks.isEmpty()) {
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "Сторонние Icon Packs пока не найдены. Установи, например, Lawnicons или любой ADW/Pixel пак, а пока можно включить полную авто-перекраску в «Обои и стиль».",
+                text = "Сторонние наборы не найдены",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant
             )
@@ -690,7 +691,7 @@ private fun DrawerAndHiddenSubscreen(
         Spacer(modifier = Modifier.height(6.dp))
         if (hiddenApps.isEmpty()) {
             Text(
-                text = "Нет скрытых приложений. Чтобы скрыть приложение, зажми его иконку в меню.",
+                text = "Список пуст",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

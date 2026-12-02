@@ -61,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -84,6 +85,7 @@ import kotlin.math.roundToInt
 fun DrawerOverlay(
     isVisible: Boolean,
     isFullyOpen: Boolean,
+    hiddenForDragOut: Boolean,
     drawerProgressProvider: () -> Float,
     focusSearchOnOpen: Boolean,
     apps: List<AppInfo>,
@@ -93,14 +95,17 @@ fun DrawerOverlay(
     iconEngine: IconEngine,
     getDisplayLabel: (AppInfo) -> String,
     onLaunchApp: (AppInfo, View, Rect?) -> Unit,
-    onLongPressApp: (AppInfo) -> Unit,
+    onDragStartApp: (AppInfo, Offset) -> Unit,
+    onDragApp: (Offset) -> Unit,
+    onDragEndApp: () -> Unit,
+    onDragCancelApp: () -> Unit,
     onOpenSettings: () -> Unit,
     onCloseDrawer: () -> Unit,
     onDragDrawerDelta: (Float) -> Unit,
     onDragDrawerEnd: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (!isVisible) return
+    if (!isVisible && !hiddenForDragOut) return
 
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -114,9 +119,16 @@ fun DrawerOverlay(
     var searchQuery by remember { mutableStateOf("") }
 
     LaunchedEffect(isFullyOpen, focusSearchOnOpen) {
-        if (isFullyOpen && focusSearchOnOpen) {
+        if (isFullyOpen && focusSearchOnOpen && !hiddenForDragOut) {
             runCatching { focusRequester.requestFocus() }
             keyboardController?.show()
+        }
+    }
+
+    LaunchedEffect(hiddenForDragOut) {
+        if (hiddenForDragOut) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
         }
     }
 
@@ -187,9 +199,14 @@ fun DrawerOverlay(
         modifier = modifier
             .fillMaxSize()
             .graphicsLayer {
-                val p = drawerProgressProvider().coerceIn(0f, 1f)
-                alpha = p
-                translationY = (1f - p) * size.height * 0.28f
+                if (hiddenForDragOut) {
+                    alpha = 0f
+                    translationY = size.height
+                } else {
+                    val p = drawerProgressProvider().coerceIn(0f, 1f)
+                    alpha = p
+                    translationY = (1f - p) * size.height * 0.28f
+                }
             }
             .clip(RoundedCornerShape(topStart = topCorner, topEnd = topCorner))
             .background(bgColor)
@@ -198,7 +215,7 @@ fun DrawerOverlay(
             .imePadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Pull-down handle & quick header
+            // Pull-down handle
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -259,7 +276,7 @@ fun DrawerOverlay(
                         Box(modifier = Modifier.weight(1f)) {
                             if (searchQuery.isEmpty()) {
                                 Text(
-                                    text = "Поиск приложений...",
+                                    text = "Поиск",
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = scheme.onSurfaceVariant
                                 )
@@ -322,7 +339,7 @@ fun DrawerOverlay(
                 }
             }
 
-            // Inline Calculator Result Card
+            // Inline Calculator Card
             AnimatedVisibility(visible = mathResult != null, enter = fadeIn(), exit = fadeOut()) {
                 mathResult?.let { ans ->
                     Surface(
@@ -400,7 +417,10 @@ fun DrawerOverlay(
                                             showLabel = settings.showDrawerLabels,
                                             onWallpaperSurface = false,
                                             onLaunch = { v, rect -> onLaunchApp(app, v, rect) },
-                                            onLongPress = { onLongPressApp(app) },
+                                            onDragStart = { offset -> onDragStartApp(app, offset) },
+                                            onDrag = onDragApp,
+                                            onDragEnd = onDragEndApp,
+                                            onDragCancel = onDragCancelApp,
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
@@ -426,7 +446,11 @@ fun DrawerOverlay(
                             showLabel = settings.showDrawerLabels,
                             onWallpaperSurface = false,
                             onLaunch = { v, rect -> onLaunchApp(app, v, rect) },
-                            onLongPress = { onLongPressApp(app) }
+                            onDragStart = { offset -> onDragStartApp(app, offset) },
+                            onDrag = onDragApp,
+                            onDragEnd = onDragEndApp,
+                            onDragCancel = onDragCancelApp,
+                            modifier = Modifier.animateItem()
                         )
                     }
 
@@ -460,7 +484,7 @@ fun DrawerOverlay(
                                         tint = scheme.onSecondaryContainer
                                     )
                                     Text(
-                                        text = "Искать «$searchQuery» в интернете",
+                                        text = "Искать «$searchQuery»",
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = scheme.onSecondaryContainer
                                     )
@@ -470,7 +494,7 @@ fun DrawerOverlay(
                     }
                 }
 
-                // Alphabetical fast scrubber rail on the right edge
+                // Alphabetical scrubber
                 if (letters.size > 3 && searchQuery.isBlank()) {
                     var scrubberHeight by remember { mutableIntStateOf(1) }
                     Column(
@@ -530,7 +554,6 @@ fun DrawerOverlay(
                     }
                 }
 
-                // Floating Material You Scrubber Letter Bubble
                 androidx.compose.animation.AnimatedVisibility(
                     visible = activeScrubLetter != null,
                     enter = fadeIn(),

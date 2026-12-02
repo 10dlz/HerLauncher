@@ -1,13 +1,19 @@
 package com.herlauncher.app.ui.components
 
 import android.graphics.Rect
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +41,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -49,7 +56,6 @@ import com.herlauncher.app.icons.IconShapeHelper
 import com.herlauncher.app.model.AppInfo
 import com.herlauncher.app.model.LauncherSettings
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppIconTile(
     app: AppInfo,
@@ -60,9 +66,15 @@ fun AppIconTile(
     showLabel: Boolean,
     onWallpaperSurface: Boolean,
     iconSize: Dp = 54.dp,
-    isBeingMoved: Boolean = false,
+    isHiddenForDrag: Boolean = false,
+    isFolderMergeTarget: Boolean = false,
+    enableDrag: Boolean = true,
     onLaunch: (android.view.View, Rect?) -> Unit,
-    onLongPress: () -> Unit,
+    onLongPress: (() -> Unit)? = null,
+    onDragStart: ((Offset) -> Unit)? = null,
+    onDrag: ((Offset) -> Unit)? = null,
+    onDragEnd: (() -> Unit)? = null,
+    onDragCancel: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -71,20 +83,35 @@ fun AppIconTile(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
+    var launchPop by remember { mutableStateOf(false) }
     val pressScale by animateFloatAsState(
         targetValue = when {
-            isBeingMoved -> 1.12f
+            launchPop -> 1.12f
+            isFolderMergeTarget -> 0.86f
             isPressed -> 0.87f
             else -> 1f
         },
         animationSpec = spring(
-            dampingRatio = 0.52f,
+            dampingRatio = 0.50f,
             stiffness = Spring.StiffnessMedium
         ),
         label = "icon_press_scale"
     )
+    val ringScale by animateFloatAsState(
+        targetValue = if (isFolderMergeTarget) 1.18f else 1f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium),
+        label = "merge_ring_scale"
+    )
+
+    LaunchedEffect(launchPop) {
+        if (launchPop) {
+            kotlinx.coroutines.delay(140L)
+            launchPop = false
+        }
+    }
 
     val boundsRef = remember { arrayOfNulls<Rect>(1) }
+    val tileWindowTopLeft = remember { arrayOf(Offset.Zero) }
     val customUri = settings.customIconUriByKey[app.key]
     val cacheKey = iconEngine.buildCacheKey(
         appKey = app.key,
@@ -97,7 +124,6 @@ fun AppIconTile(
         sizePx = 128
     )
 
-    // Synchronous LruCache lookup avoids null-frame flicker and coroutine churn during search/scroll
     var iconBitmap by remember(cacheKey) {
         mutableStateOf(iconEngine.getCachedIcon(cacheKey))
     }
@@ -120,47 +146,112 @@ fun AppIconTile(
     val scaledIconSize = iconSize * settings.iconScale
     val iconShape = remember(settings.iconShape) { IconShapeHelper.toComposeShape(settings.iconShape) }
 
+    val gestureModifier = Modifier
+        .onGloballyPositioned { coords ->
+            val b = coords.boundsInWindow()
+            tileWindowTopLeft[0] = b.topLeft
+        }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = {
+                launchPop = true
+                onLaunch(hostView, boundsRef[0])
+            }
+        )
+        .then(
+            if (enableDrag && onDragStart != null && onDrag != null && onDragEnd != null) {
+                Modifier.pointerInput(app.key) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { localOffset ->
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onDragStart(tileWindowTopLeft[0] + localOffset)
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            onDrag(dragAmount)
+                        },
+                        onDragEnd = onDragEnd,
+                        onDragCancel = { onDragCancel?.invoke() }
+                    )
+                }
+            } else if (onLongPress != null) {
+                Modifier.pointerInput(app.key) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongPress()
+                        },
+                        onDrag = { _, _ -> },
+                        onDragEnd = {},
+                        onDragCancel = {}
+                    )
+                }
+            } else {
+                Modifier
+            }
+        )
+
     Column(
         modifier = modifier
             .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
+                alpha = if (isHiddenForDrag) 0f else 1f
             }
-            .combinedClickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = { onLaunch(hostView, boundsRef[0]) },
-                onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onLongPress()
-                }
-            ),
+            .then(gestureModifier),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Box(
-            modifier = Modifier
-                .size(scaledIconSize)
-                .clip(iconShape)
-                .onGloballyPositioned { coords ->
-                    val b = coords.boundsInWindow()
-                    boundsRef[0] = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
-                },
+            modifier = Modifier.size(scaledIconSize),
             contentAlignment = Alignment.Center
         ) {
-            val bmp: ImageBitmap? = iconBitmap
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp,
-                    contentDescription = displayLabel,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
+            // Animated Pixel Folder preview ring when hovering a dragged icon over this app
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isFolderMergeTarget,
+                enter = fadeIn() + scaleIn(initialScale = 0.7f),
+                exit = fadeOut() + scaleOut(targetScale = 0.7f)
+            ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(colorScheme.primaryContainer.copy(alpha = 0.65f))
+                        .size(scaledIconSize)
+                        .graphicsLayer {
+                            scaleX = ringScale
+                            scaleY = ringScale
+                        }
+                        .clip(iconShape)
+                        .background(colorScheme.primaryContainer.copy(alpha = 0.55f))
+                        .border(2.dp, colorScheme.primary, iconShape)
                 )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(scaledIconSize)
+                    .graphicsLayer {
+                        scaleX = pressScale
+                        scaleY = pressScale
+                    }
+                    .clip(iconShape)
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInWindow()
+                        boundsRef[0] = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                val bmp: ImageBitmap? = iconBitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = displayLabel,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(colorScheme.primaryContainer.copy(alpha = 0.65f))
+                    )
+                }
             }
         }
 
@@ -183,6 +274,58 @@ fun AppIconTile(
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+fun FloatingDragIcon(
+    app: AppInfo?,
+    label: String,
+    iconEngine: IconEngine,
+    settings: LauncherSettings,
+    isDark: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val iconShape = remember(settings.iconShape) { IconShapeHelper.toComposeShape(settings.iconShape) }
+    val size = 56.dp * settings.iconScale
+
+    val bmp: ImageBitmap? = app?.let {
+        val customUri = settings.customIconUriByKey[it.key]
+        val cacheKey = iconEngine.buildCacheKey(
+            appKey = it.key,
+            iconShape = settings.iconShape,
+            iconThemeMode = settings.iconThemeMode,
+            activeIconPack = settings.activeIconPackPackage,
+            customIconUri = customUri,
+            colorScheme = colorScheme,
+            isDark = isDark,
+            sizePx = 128
+        )
+        iconEngine.getCachedIcon(cacheKey)
+    }
+
+    Box(
+        modifier = modifier
+            .size(size * 1.18f)
+            .clip(iconShape)
+            .background(colorScheme.surfaceContainerHigh.copy(alpha = 0.92f))
+            .border(1.5.dp, colorScheme.primary.copy(alpha = 0.7f), iconShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = label,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                text = label.take(1).uppercase(),
+                style = MaterialTheme.typography.titleLarge,
+                color = colorScheme.onSurface
             )
         }
     }

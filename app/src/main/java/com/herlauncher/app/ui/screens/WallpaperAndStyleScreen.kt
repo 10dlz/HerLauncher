@@ -167,8 +167,8 @@ fun WallpaperAndStyleScreen(
                 }
             }
 
-            // Color Palette Section
-            StyleSectionCard(title = "Палитра Material You") {
+            // Palette Section
+            StyleSectionCard(title = "Палитра") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -271,16 +271,16 @@ fun WallpaperAndStyleScreen(
             }
 
             // Glass Dock Customizer
-            StyleSectionCard(title = "Стеклянная нижняя панель (Glass Dock)") {
+            StyleSectionCard(title = "Стеклянная панель") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Эффект матового стекла", style = MaterialTheme.typography.titleMedium)
+                        Text("Матовое стекло", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Полупрозрачная панель с бликом и размытием",
+                            "Полупрозрачная нижняя панель с размытием",
                             style = MaterialTheme.typography.bodyMedium,
                             color = scheme.onSurfaceVariant
                         )
@@ -332,7 +332,7 @@ fun WallpaperAndStyleScreen(
             }
 
             // Icons & Grid Section
-            StyleSectionCard(title = "Значки и сетка (Android 13)") {
+            StyleSectionCard(title = "Значки и сетка") {
                 IconThemeMode.entries.forEach { mode ->
                     Row(
                         modifier = Modifier

@@ -276,25 +276,6 @@ class LayoutStore(private val context: Context) {
         }
 
         val items = mutableListOf<HomeItem>()
-        // Page 0: Pixel-style Analog Clock + Compact Calendar at the top, followed by 1 clean row of apps + folder
-        items += HomeItem.BuiltInWidget(
-            id = UUID.randomUUID().toString(),
-            page = 0,
-            row = 0,
-            col = 0,
-            spanX = 2,
-            spanY = 2,
-            widgetType = BuiltInWidgetType.CLOCK_ANALOG
-        )
-        items += HomeItem.BuiltInWidget(
-            id = UUID.randomUUID().toString(),
-            page = 0,
-            row = 0,
-            col = 2,
-            spanX = 2,
-            spanY = 2,
-            widgetType = BuiltInWidgetType.CALENDAR_COMPACT
-        )
 
         val homeCandidates = listOf(
             arrayOf("vending", "play", "palmstore"),
@@ -313,68 +294,55 @@ class LayoutStore(private val context: Context) {
             }
         }
 
-        // Fill bottom two rows of page 0 neatly (row 3 and row 4)
+        // Clean Pixel-style Page 0: breathable top space for wallpaper, bottom row of essentials + folder
         var cursor = 0
-        for (row in 3..4) {
-            for (col in 0..3) {
-                if (row == 4 && col == 3) {
-                    // Put a starter Google/Tools folder in the last slot
-                    val folderKeys = apps.filter { it.key !in used }.take(4).map { it.key }
-                    if (folderKeys.isNotEmpty()) {
-                        used.addAll(folderKeys)
-                        items += HomeItem.FolderItem(
-                            id = UUID.randomUUID().toString(),
-                            page = 0,
-                            row = row,
-                            col = col,
-                            title = "Сервисы",
-                            appKeys = folderKeys
-                        )
-                    }
-                } else {
-                    val app = pickedHome.getOrNull(cursor++)
-                        ?: apps.firstOrNull { it.key !in used }?.also { used += it.key }
-                    if (app != null) {
-                        items += HomeItem.AppShortcut(
-                            id = UUID.randomUUID().toString(),
-                            page = 0,
-                            row = row,
-                            col = col,
-                            componentKey = app.key
-                        )
-                    }
+        for (col in 0..3) {
+            if (col == 3) {
+                val folderKeys = apps.filter { it.key !in used }.take(4).map { it.key }
+                if (folderKeys.isNotEmpty()) {
+                    used.addAll(folderKeys)
+                    items += HomeItem.FolderItem(
+                        id = UUID.randomUUID().toString(),
+                        page = 0,
+                        row = 4,
+                        col = col,
+                        title = "Приложения",
+                        appKeys = folderKeys
+                    )
+                }
+            } else {
+                val app = pickedHome.getOrNull(cursor++)
+                    ?: apps.firstOrNull { it.key !in used }?.also { used += it.key }
+                if (app != null) {
+                    items += HomeItem.AppShortcut(
+                        id = UUID.randomUUID().toString(),
+                        page = 0,
+                        row = 4,
+                        col = col,
+                        componentKey = app.key
+                    )
                 }
             }
         }
 
-        // Page 1: Digital Pixel Clock + Battery + Note widget
+        // Page 1: Analog Clock + Compact Calendar + remaining quick apps
         items += HomeItem.BuiltInWidget(
             id = UUID.randomUUID().toString(),
             page = 1,
             row = 0,
             col = 0,
-            spanX = 4,
-            spanY = 2,
-            widgetType = BuiltInWidgetType.CLOCK_DIGITAL
-        )
-        items += HomeItem.BuiltInWidget(
-            id = UUID.randomUUID().toString(),
-            page = 1,
-            row = 2,
-            col = 0,
             spanX = 2,
-            spanY = 1,
-            widgetType = BuiltInWidgetType.BATTERY_DEVICE
+            spanY = 2,
+            widgetType = BuiltInWidgetType.CLOCK_ANALOG
         )
         items += HomeItem.BuiltInWidget(
             id = UUID.randomUUID().toString(),
             page = 1,
-            row = 3,
-            col = 0,
-            spanX = 4,
-            spanY = 1,
-            widgetType = BuiltInWidgetType.QUICK_NOTE,
-            noteText = "HerLauncher • Material You & Pixel 13"
+            row = 0,
+            col = 2,
+            spanX = 2,
+            spanY = 2,
+            widgetType = BuiltInWidgetType.CALENDAR_COMPACT
         )
 
         return LauncherLayout(

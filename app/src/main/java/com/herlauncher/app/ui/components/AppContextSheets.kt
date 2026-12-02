@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
@@ -24,17 +26,18 @@ import androidx.compose.material.icons.automirrored.outlined.Shortcut
 import androidx.compose.material.icons.outlined.AddBox
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Widgets
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -53,12 +56,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.herlauncher.app.icons.IconEngine
 import com.herlauncher.app.model.AppInfo
 import com.herlauncher.app.model.AppShortcutOption
 import com.herlauncher.app.model.BuiltInWidgetType
+import com.herlauncher.app.model.HomeItem
 import com.herlauncher.app.model.LauncherSettings
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -69,6 +74,7 @@ fun AppActionSheet(
     shortcuts: List<AppShortcutOption>,
     isOnHomeGrid: Boolean,
     isInDock: Boolean,
+    folderContextId: String?,
     iconEngine: IconEngine,
     settings: LauncherSettings,
     isDark: Boolean,
@@ -76,7 +82,7 @@ fun AppActionSheet(
     onLaunchShortcut: (AppShortcutOption) -> Unit,
     onAddToHome: () -> Unit,
     onRemoveFromHome: () -> Unit,
-    onMoveOnHome: () -> Unit,
+    onRemoveFromFolder: () -> Unit,
     onToggleDock: () -> Unit,
     onCustomize: () -> Unit,
     onHideApp: () -> Unit,
@@ -91,8 +97,9 @@ fun AppActionSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
+                .padding(bottom = 20.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -107,8 +114,9 @@ fun AppActionSheet(
                     showLabel = false,
                     onWallpaperSurface = false,
                     iconSize = 46.dp,
+                    enableDrag = false,
                     onLaunch = { _, _ -> },
-                    onLongPress = {}
+                    modifier = Modifier
                 )
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -154,18 +162,19 @@ fun AppActionSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                    if (isOnHomeGrid) {
-                        SheetRowItem(
-                            icon = Icons.Outlined.OpenWith,
-                            title = "Переместить на экране",
-                            onClick = {
-                                onDismiss()
-                                onMoveOnHome()
-                            }
-                        )
+                    if (folderContextId != null) {
                         SheetRowItem(
                             icon = Icons.Outlined.RemoveCircleOutline,
-                            title = "Убрать с рабочего стола",
+                            title = "Убрать из папки",
+                            onClick = {
+                                onDismiss()
+                                onRemoveFromFolder()
+                            }
+                        )
+                    } else if (isOnHomeGrid) {
+                        SheetRowItem(
+                            icon = Icons.Outlined.RemoveCircleOutline,
+                            title = "Убрать с экрана",
                             onClick = {
                                 onDismiss()
                                 onRemoveFromHome()
@@ -174,7 +183,7 @@ fun AppActionSheet(
                     } else {
                         SheetRowItem(
                             icon = Icons.AutoMirrored.Outlined.AddToHomeScreen,
-                            title = "Добавить на рабочий стол",
+                            title = "Добавить на главный экран",
                             onClick = {
                                 onDismiss()
                                 onAddToHome()
@@ -184,7 +193,7 @@ fun AppActionSheet(
 
                     SheetRowItem(
                         icon = Icons.Outlined.PushPin,
-                        title = if (isInDock) "Убрать из стеклянного дока" else "Закрепить в стеклянный док",
+                        title = if (isInDock) "Убрать из панели" else "Закрепить в панель",
                         onClick = {
                             onDismiss()
                             onToggleDock()
@@ -192,7 +201,7 @@ fun AppActionSheet(
                     )
                     SheetRowItem(
                         icon = Icons.Outlined.DriveFileRenameOutline,
-                        title = "Изменить иконку и название",
+                        title = "Значок и название",
                         onClick = {
                             onDismiss()
                             onCustomize()
@@ -200,7 +209,7 @@ fun AppActionSheet(
                     )
                     SheetRowItem(
                         icon = Icons.Outlined.VisibilityOff,
-                        title = "Скрыть из меню приложений",
+                        title = "Скрыть приложение",
                         onClick = {
                             onDismiss()
                             onHideApp()
@@ -237,8 +246,111 @@ fun AppActionSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CustomizeAppDialog(
+fun FolderActionSheet(
+    folder: HomeItem.FolderItem,
+    onDismiss: () -> Unit,
+    onOpen: () -> Unit,
+    onRename: (String) -> Unit,
+    onRemove: () -> Unit
+) {
+    var nameDraft by remember(folder.id, folder.title) { mutableStateOf(folder.title) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            OutlinedTextField(
+                value = nameDraft,
+                onValueChange = {
+                    nameDraft = it
+                    onRename(it)
+                },
+                label = { Text("Название папки") },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer
+            ) {
+                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    SheetRowItem(
+                        icon = Icons.Outlined.FolderOpen,
+                        title = "Открыть",
+                        onClick = {
+                            onDismiss()
+                            onOpen()
+                        }
+                    )
+                    SheetRowItem(
+                        icon = Icons.Outlined.RemoveCircleOutline,
+                        title = "Удалить папку",
+                        tint = MaterialTheme.colorScheme.error,
+                        onClick = {
+                            onDismiss()
+                            onRemove()
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WidgetActionSheet(
+    widget: HomeItem.BuiltInWidget,
+    onDismiss: () -> Unit,
+    onRemove: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(widget.widgetType.title, style = MaterialTheme.typography.titleLarge)
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer
+            ) {
+                SheetRowItem(
+                    icon = Icons.Outlined.DeleteOutline,
+                    title = "Убрать с экрана",
+                    tint = MaterialTheme.colorScheme.error,
+                    onClick = {
+                        onDismiss()
+                        onRemove()
+                    }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CustomizeAppSheet(
     app: AppInfo,
     currentLabel: String,
     hasCustomIcon: Boolean,
@@ -254,57 +366,64 @@ fun CustomizeAppDialog(
         if (uri != null) onPickCustomIcon(uri)
     }
 
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Настройка значка") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = labelDraft,
-                    onValueChange = { labelDraft = it },
-                    label = { Text("Название") },
-                    placeholder = { Text(app.label) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedButton(
-                    onClick = {
-                        picker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Значок и название", style = MaterialTheme.typography.titleLarge)
+            OutlinedTextField(
+                value = labelDraft,
+                onValueChange = { labelDraft = it },
+                label = { Text("Название") },
+                placeholder = { Text(app.label) },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedButton(
+                onClick = {
+                    picker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Outlined.PhotoLibrary, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Выбрать картинку")
+            }
+            if (hasCustomIcon) {
+                TextButton(
+                    onClick = onResetIcon,
+                    modifier = Modifier.align(Alignment.End)
                 ) {
-                    Icon(Icons.Outlined.PhotoLibrary, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Выбрать свою иконку из галереи")
-                }
-                if (hasCustomIcon) {
-                    TextButton(
-                        onClick = onResetIcon,
-                        modifier = Modifier.align(Alignment.End)
-                    ) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Вернуть стандартную")
-                    }
+                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Сбросить значок")
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                onSaveLabel(if (labelDraft == app.label) "" else labelDraft)
-                onDismiss()
-            }) {
-                Text("Готово")
+            Button(
+                onClick = {
+                    onSaveLabel(if (labelDraft == app.label) "" else labelDraft)
+                    onDismiss()
+                },
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Сохранить")
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
         }
-    )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -324,15 +443,11 @@ fun HomeOptionsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = "Рабочий стол HerLauncher",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer
@@ -340,7 +455,7 @@ fun HomeOptionsSheet(
                 Column(modifier = Modifier.padding(vertical = 4.dp)) {
                     SheetRowItem(
                         icon = Icons.Outlined.Palette,
-                        title = "Обои и стиль (Material You)",
+                        title = "Обои и стиль",
                         onClick = {
                             onDismiss()
                             onOpenWallpaperAndStyle()
@@ -348,7 +463,7 @@ fun HomeOptionsSheet(
                     )
                     SheetRowItem(
                         icon = Icons.Outlined.Widgets,
-                        title = "Добавить виджет Material You",
+                        title = "Виджеты",
                         onClick = {
                             onDismiss()
                             onOpenWidgets()
@@ -356,7 +471,7 @@ fun HomeOptionsSheet(
                     )
                     SheetRowItem(
                         icon = Icons.Outlined.AddBox,
-                        title = "Добавить страницу рабочего стола",
+                        title = "Добавить страницу",
                         onClick = {
                             onDismiss()
                             onAddPage()
@@ -364,7 +479,7 @@ fun HomeOptionsSheet(
                     )
                     SheetRowItem(
                         icon = Icons.Outlined.Settings,
-                        title = "Настройки главного экрана",
+                        title = "Настройки",
                         onClick = {
                             onDismiss()
                             onOpenSettings()
@@ -390,21 +505,15 @@ fun AddWidgetSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Виджеты Material You",
+                text = "Виджеты",
                 style = MaterialTheme.typography.titleLarge
             )
-            Text(
-                text = "Автоматически подстраиваются под цвета твоих обоев и палитру",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-
             BuiltInWidgetType.entries.forEach { widgetType ->
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -431,7 +540,7 @@ fun AddWidgetSheet(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Размер ${widgetType.defaultSpanX}×${widgetType.defaultSpanY}",
+                                text = "${widgetType.defaultSpanX}×${widgetType.defaultSpanY}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -448,23 +557,49 @@ fun AddWidgetSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppPickerDialog(
+fun AppPickerSheet(
     apps: List<AppInfo>,
     getDisplayLabel: (AppInfo) -> String,
     onDismiss: () -> Unit,
     onPick: (AppInfo) -> Unit
 ) {
-    AlertDialog(
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(apps, query) {
+        val q = query.trim()
+        if (q.isEmpty()) apps
+        else apps.filter { getDisplayLabel(it).contains(q, ignoreCase = true) }
+    }
+
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Выбрать приложение") },
-        text = {
-            LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
-                items(apps, key = { it.key }) { app ->
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Поиск") },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                singleLine = true,
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth()
+            )
+            LazyColumn(modifier = Modifier.heightIn(max = 380.dp)) {
+                items(filtered, key = { it.key }) { app ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable {
                                 onPick(app)
                                 onDismiss()
@@ -480,18 +615,15 @@ fun AppPickerDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Закрыть") }
         }
-    )
+    }
 }
 
 @Composable
 private fun SheetRowItem(
     icon: ImageVector,
     title: String,
-    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit
 ) {
     Row(

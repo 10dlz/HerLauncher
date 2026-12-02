@@ -5,11 +5,11 @@ enum class BuiltInWidgetType(
     val defaultSpanX: Int,
     val defaultSpanY: Int
 ) {
-    CLOCK_DIGITAL("Часы Pixel", 4, 2),
+    CLOCK_DIGITAL("Часы", 4, 2),
     CLOCK_ANALOG("Аналоговые часы", 2, 2),
     CALENDAR_COMPACT("Календарь", 2, 2),
     BATTERY_DEVICE("Батарея", 2, 1),
-    QUICK_NOTE("Заметка Material You", 4, 1)
+    QUICK_NOTE("Заметка", 4, 1)
 }
 
 sealed interface HomeItem {
@@ -51,7 +51,7 @@ sealed interface HomeItem {
         override val spanX: Int,
         override val spanY: Int,
         val widgetType: BuiltInWidgetType,
-        val noteText: String = "Быстрая заметка..."
+        val noteText: String = ""
     ) : HomeItem
 }
 

@@ -1,13 +1,13 @@
-# Релиз HerLauncher v1.0.0
+# Релиз HerLauncher v1.1.0
 
 ## Контрольные реквизиты сборки
 
-- **Версия:** `1.0.0` (`versionCode = 1`)
+- **Версия:** `1.1.0` (`versionCode = 2`)
 - **Application ID:** `com.herlauncher.app`
 - **Минимальная версия Android:** Android 8.0 (`API 26`, оптимизирован под Android 13 `API 33+`)
 - **Целевой SDK:** `API 35` (`compileSdk = 35`)
-- **Размер релизного APK (R8):** `1 495 968` байт (`1.43 МБ`)
-- **SHA-256:** `90e0e476e4da9d79deaaab9f4fb0ca52e0062762e02899efeae9c170a880e97f`
+- **Размер релизного APK (R8):** `1 528 736` байт (`1.46 МБ`)
+- **SHA-256:** `7ddc5264609ce29fdb939e13febfea2938e86b68a3ab3e1d8f1af1895a82d146`
 
 ## Локальная сборка и проверка
 
