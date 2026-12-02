@@ -1,0 +1,23 @@
+HerLauncher — Legal & Attribution Notice
+Copyright (c) 2026 @dlz10.xyz (HerLauncher / HerStore). All Rights Reserved.
+SPDX-License-Identifier: LicenseRef-HerLauncher-AllRightsReserved-ReadOnly
+
+1. REPOSITORY CONTENTS (SOURCE-AVAILABLE, VIEW & AUDIT ONLY)
+All first-party materials published in this repository:
+  - `app/src/main/java/com/herlauncher/app/` — First-party Kotlin & Jetpack Compose
+    source code (`LauncherActivity`, `LauncherViewModel`, `MonetColorEngine`,
+    `IconEngine`, `GlassDock`, `HomeScreen`, `DrawerOverlay`, `SettingsScreen`, etc.)
+  - `app/src/main/res/` — HerLauncher Material You vector & adaptive icon assets
+  - `README.md`, `LICENSE`, `NOTICE`, `docs/`
+are proprietary property of @dlz10.xyz governed strictly by `LICENSE`
+(All Rights Reserved — View & Audit Only).
+
+2. COMPONENTS INTENTIONALLY EXCLUDED FROM PUBLIC REPOSITORY
+To keep private environment details and local build artifacts clean:
+  - `local.properties` and local machine SDK paths
+  - Private release signing keystores (if added locally)
+  - Gradle cache and prebuilt `.apk` outputs (`app/build/`)
+
+3. THIRD-PARTY LIBRARIES
+  - AndroidX, Jetpack Compose, Material 3, DataStore, and Palette libraries are
+    used under the Apache License 2.0 via official Google Maven artifacts.

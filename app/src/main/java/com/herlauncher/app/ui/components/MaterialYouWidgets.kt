@@ -1,0 +1,523 @@
+package com.herlauncher.app.ui.components
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.provider.AlarmClock
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.BatteryStd
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.herlauncher.app.model.BuiltInWidgetType
+import com.herlauncher.app.model.HomeItem
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.sin
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun MaterialYouWidgetCard(
+    widget: HomeItem.BuiltInWidget,
+    onLongPress: () -> Unit,
+    onUpdateNote: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var showNoteEditor by remember { mutableStateOf(false) }
+
+    Surface(
+        modifier = modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(28.dp))
+            .combinedClickable(
+                onClick = {
+                    when (widget.widgetType) {
+                        BuiltInWidgetType.CLOCK_DIGITAL,
+                        BuiltInWidgetType.CLOCK_ANALOG -> {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                        BuiltInWidgetType.CALENDAR_COMPACT -> {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_MAIN)
+                                        .addCategory(Intent.CATEGORY_APP_CALENDAR)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                        BuiltInWidgetType.QUICK_NOTE -> showNoteEditor = true
+                        BuiltInWidgetType.BATTERY_DEVICE -> Unit
+                    }
+                },
+                onLongClick = onLongPress
+            ),
+        shape = RoundedCornerShape(28.dp),
+        color = when (widget.widgetType) {
+            BuiltInWidgetType.CLOCK_ANALOG -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.90f)
+            BuiltInWidgetType.QUICK_NOTE -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f)
+            else -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.90f)
+        },
+        tonalElevation = 3.dp
+    ) {
+        when (widget.widgetType) {
+            BuiltInWidgetType.CLOCK_DIGITAL -> DigitalPixelClockContent()
+            BuiltInWidgetType.CLOCK_ANALOG -> AnalogScallopedClockContent()
+            BuiltInWidgetType.CALENDAR_COMPACT -> CompactCalendarContent()
+            BuiltInWidgetType.BATTERY_DEVICE -> BatteryWidgetContent()
+            BuiltInWidgetType.QUICK_NOTE -> QuickNoteContent(widget.noteText)
+        }
+    }
+
+    if (showNoteEditor) {
+        var draft by remember(widget.noteText) { mutableStateOf(widget.noteText) }
+        AlertDialog(
+            onDismissRequest = { showNoteEditor = false },
+            title = { Text("Заметка Material You") },
+            text = {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    label = { Text("Текст на виджете") },
+                    maxLines = 3,
+                    shape = RoundedCornerShape(18.dp)
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onUpdateNote(draft.ifBlank { "Быстрая заметка..." })
+                    showNoteEditor = false
+                }) { Text("Сохранить") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNoteEditor = false }) { Text("Отмена") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DigitalPixelClockContent() {
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+
+    val locale = remember { Locale("ru") }
+    val date = remember(nowMs / 1000L) { Date(nowMs) }
+    val hours = remember(nowMs / 1000L) { SimpleDateFormat("HH", locale).format(date) }
+    val minutes = remember(nowMs / 1000L) { SimpleDateFormat("mm", locale).format(date) }
+    val subDate = remember(nowMs / 60_000L) {
+        SimpleDateFormat("EEE, d MMMM", locale).format(date)
+            .replaceFirstChar { it.titlecase(locale) }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 22.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = hours,
+                    style = MaterialTheme.typography.displayLarge.copy(
+                        fontSize = 44.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+            Text(
+                text = ":",
+                style = MaterialTheme.typography.displayLarge.copy(fontSize = 40.sp),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 6.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = minutes,
+                    style = MaterialTheme.typography.displayLarge.copy(
+                        fontSize = 44.sp,
+                        fontWeight = FontWeight.Normal
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = subDate,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.tertiaryContainer)
+                    .padding(horizontal = 10.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = "Pixel Clock",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnalogScallopedClockContent() {
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+
+    val cal = remember(nowMs / 1000L) {
+        Calendar.getInstance().apply { timeInMillis = nowMs }
+    }
+    val hour = cal.get(Calendar.HOUR)
+    val minute = cal.get(Calendar.MINUTE)
+    val second = cal.get(Calendar.SECOND)
+
+    val faceColor = MaterialTheme.colorScheme.surfaceContainerLowest
+    val hourColor = MaterialTheme.colorScheme.onPrimaryContainer
+    val minuteColor = MaterialTheme.colorScheme.primary
+    val accentColor = MaterialTheme.colorScheme.tertiary
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val r = minOf(cx, cy) * 0.90f
+
+            // Signature Material You 12-lobe scalloped clock face
+            val path = Path()
+            val lobes = 12
+            val steps = 120
+            for (i in 0..steps) {
+                val theta = (i.toDouble() / steps) * Math.PI * 2.0
+                val wave = 1.0 + 0.055 * cos(lobes * theta)
+                val px = cx + (r * wave * cos(theta)).toFloat()
+                val py = cy + (r * wave * sin(theta)).toFloat()
+                if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            path.close()
+            drawPath(path = path, color = faceColor)
+
+            // Hour hand
+            val hourAngle = Math.toRadians(((hour + minute / 60.0) * 30.0) - 90.0)
+            drawLine(
+                color = hourColor,
+                start = Offset(cx, cy),
+                end = Offset(
+                    cx + (r * 0.48f * cos(hourAngle)).toFloat(),
+                    cy + (r * 0.48f * sin(hourAngle)).toFloat()
+                ),
+                strokeWidth = r * 0.11f,
+                cap = StrokeCap.Round
+            )
+
+            // Minute hand
+            val minAngle = Math.toRadians((minute * 6.0) - 90.0)
+            drawLine(
+                color = minuteColor,
+                start = Offset(cx, cy),
+                end = Offset(
+                    cx + (r * 0.72f * cos(minAngle)).toFloat(),
+                    cy + (r * 0.72f * sin(minAngle)).toFloat()
+                ),
+                strokeWidth = r * 0.08f,
+                cap = StrokeCap.Round
+            )
+
+            // Second dot
+            val secAngle = Math.toRadians((second * 6.0) - 90.0)
+            drawCircle(
+                color = accentColor,
+                radius = r * 0.065f,
+                center = Offset(
+                    cx + (r * 0.78f * cos(secAngle)).toFloat(),
+                    cy + (r * 0.78f * sin(secAngle)).toFloat()
+                )
+            )
+            drawCircle(color = hourColor, radius = r * 0.07f, center = Offset(cx, cy))
+        }
+    }
+}
+
+@Composable
+private fun CompactCalendarContent() {
+    val cal = remember { Calendar.getInstance() }
+    val locale = remember { Locale("ru") }
+    val monthHeader = remember {
+        SimpleDateFormat("LLLL yyyy", locale).format(cal.time)
+            .replaceFirstChar { it.titlecase(locale) }
+    }
+    val today = cal.get(Calendar.DAY_OF_MONTH)
+    val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+
+    // First day offset (Monday = 0)
+    val firstCal = (cal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, 1) }
+    val rawDow = firstCal.get(Calendar.DAY_OF_WEEK) // Sun=1, Mon=2..Sat=7
+    val startOffset = (rawDow + 5) % 7
+
+    val cells = remember(today, daysInMonth, startOffset) {
+        val list = MutableList<Int?>(startOffset) { null }
+        for (d in 1..daysInMonth) list += d
+        list
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = monthHeader,
+            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            listOf("П", "В", "С", "Ч", "П", "С", "В").forEach { d ->
+                Text(
+                    text = d,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val rows = cells.chunked(7).take(5)
+            for (rowDays in rows) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    for (col in 0 until 7) {
+                        val day = rowDays.getOrNull(col)
+                        val isToday = day == today
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (day != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isToday) MaterialTheme.colorScheme.primary
+                                            else androidx.compose.ui.graphics.Color.Transparent
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = day.toString(),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = if (isToday) MaterialTheme.colorScheme.onPrimary
+                                        else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatteryWidgetContent() {
+    val context = LocalContext.current
+    var tick by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            tick++
+            delay(20_000L)
+        }
+    }
+
+    val (pct, charging) = remember(tick) {
+        runCatching {
+            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: 85
+            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+            val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+            val percent = if (level >= 0 && scale > 0) (level * 100) / scale else 85
+            percent to isCharging
+        }.getOrDefault(85 to false)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Icon(
+                imageVector = if (charging) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryStd,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = "$pct%",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+
+        // Material You thick capsule progress bar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(10.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth((pct / 100f).coerceIn(0.06f, 1f))
+                    .height(10.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickNoteContent(noteText: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.primary),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.EditNote,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Заметка",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.72f)
+            )
+            Text(
+                text = noteText,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
