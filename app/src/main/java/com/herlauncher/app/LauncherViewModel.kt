@@ -18,24 +18,40 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
 import com.herlauncher.app.data.AppRepository
+import com.herlauncher.app.data.HerStoreUpdateInfo
 import com.herlauncher.app.data.IconPackRepository
 import com.herlauncher.app.data.LayoutStore
+import com.herlauncher.app.data.SystemWidgetController
+import com.herlauncher.app.data.SystemWidgetProviderEntry
+import com.herlauncher.app.data.UpdateChecker
 import com.herlauncher.app.data.WallpaperHelper
 import com.herlauncher.app.data.WeatherRepository
 import com.herlauncher.app.data.WeatherState
 import com.herlauncher.app.icons.IconEngine
+import com.herlauncher.app.model.AppAnimationStyle
 import com.herlauncher.app.model.AppInfo
 import com.herlauncher.app.model.AppShortcutOption
 import com.herlauncher.app.model.BuiltInWidgetType
+import com.herlauncher.app.model.FolderPreviewStyle
+import com.herlauncher.app.model.GlassDockSettings
+import com.herlauncher.app.model.GlassStyle
 import com.herlauncher.app.model.HomeItem
 import com.herlauncher.app.model.IconPackInfo
 import com.herlauncher.app.model.IconShape
 import com.herlauncher.app.model.IconThemeMode
 import com.herlauncher.app.model.LauncherLayout
 import com.herlauncher.app.model.LauncherSettings
+import com.herlauncher.app.model.MonetPresets
 import com.herlauncher.app.model.PaletteSource
 import com.herlauncher.app.model.PaletteStyle
+import com.herlauncher.app.model.StylePreset
+import com.herlauncher.app.model.SwipeDownAction
 import com.herlauncher.app.model.ThemeMode
+import com.herlauncher.app.service.AppNotificationBadge
+import com.herlauncher.app.service.HerLockAccessibilityService
+import com.herlauncher.app.service.HerNotificationListenerService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -45,15 +61,36 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
 
+sealed interface UpdateCheckUiState {
+    data object Idle : UpdateCheckUiState
+    data object Checking : UpdateCheckUiState
+    data class Ready(val info: HerStoreUpdateInfo) : UpdateCheckUiState
+    data class Error(val message: String) : UpdateCheckUiState
+}
+
 class LauncherViewModel(application: Application) : AndroidViewModel(application) {
 
     private val context = application.applicationContext
     val appRepository = AppRepository(context)
     val iconPackRepository = IconPackRepository(context)
     val iconEngine = IconEngine(context, iconPackRepository)
+    val systemWidgetController = SystemWidgetController(context)
     private val layoutStore = LayoutStore(context)
     private val wallpaperHelper = WallpaperHelper(context)
     private val weatherRepository = WeatherRepository()
+    private val updateChecker = UpdateChecker()
+
+    val notificationBadges: StateFlow<Map<String, AppNotificationBadge>> = HerNotificationListenerService.badges
+
+    private val _installedSystemWidgets = MutableStateFlow<List<SystemWidgetProviderEntry>>(emptyList())
+    val installedSystemWidgets: StateFlow<List<SystemWidgetProviderEntry>> = _installedSystemWidgets.asStateFlow()
+
+    private val _updateState = MutableStateFlow<UpdateCheckUiState>(UpdateCheckUiState.Idle)
+    val updateState: StateFlow<UpdateCheckUiState> = _updateState.asStateFlow()
+
+    val appVersionName: String = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.2.0"
+    }.getOrDefault("1.2.0")
 
     val settings: StateFlow<LauncherSettings> = layoutStore.settingsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, LauncherSettings())
@@ -214,11 +251,93 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun launchApp(app: AppInfo, hostView: View?, bounds: Rect?) {
-        val launched = appRepository.launchApp(app, hostView, bounds)
+        val launched = appRepository.launchApp(app, hostView, bounds, settings.value.appAnimationStyle)
         if (launched) {
             recordAppLaunch(app.key)
         }
     }
+
+    fun refreshSystemWidgets() {
+        viewModelScope.launch {
+            val prefs = settings.value
+            _installedSystemWidgets.value = withContext(Dispatchers.IO) {
+                systemWidgetController.getInstalledWidgets(prefs.gridColumns, prefs.gridRows)
+            }
+        }
+    }
+
+    fun addSystemWidget(
+        appWidgetId: Int,
+        providerClass: String,
+        spanX: Int,
+        spanY: Int,
+        targetPage: Int = 0
+    ) {
+        viewModelScope.launch {
+            val current = _layout.value
+            val prefs = settings.value
+            val sx = spanX.coerceIn(1, prefs.gridColumns)
+            val sy = spanY.coerceIn(1, prefs.gridRows)
+            val free = findFreeRectOnPage(current, targetPage, prefs.gridColumns, prefs.gridRows, sx, sy)
+            val page = if (free != null) targetPage else current.pageCount
+            val (row, col) = free ?: (0 to 0)
+            val widget = HomeItem.SystemWidget(
+                id = UUID.randomUUID().toString(),
+                page = page,
+                row = row,
+                col = col,
+                spanX = sx,
+                spanY = sy,
+                appWidgetId = appWidgetId,
+                providerClass = providerClass
+            )
+            val updated = current.copy(
+                pageCount = maxOf(current.pageCount, page + 1),
+                items = current.items + widget
+            )
+            _layout.value = updated
+            layoutStore.saveLayout(updated)
+        }
+    }
+
+    fun resizeWidget(itemId: String, newSpanX: Int, newSpanY: Int) {
+        viewModelScope.launch {
+            val current = _layout.value
+            val prefs = settings.value
+            val target = current.items.firstOrNull { it.id == itemId } ?: return@launch
+            val sx = newSpanX.coerceIn(1, prefs.gridColumns)
+            val sy = newSpanY.coerceIn(1, prefs.gridRows)
+            val maxCol = (prefs.gridColumns - sx).coerceAtLeast(0)
+            val maxRow = (prefs.gridRows - sy).coerceAtLeast(0)
+            val col = target.col.coerceIn(0, maxCol)
+            val row = target.row.coerceIn(0, maxRow)
+
+            val updatedItems = current.items.map { item ->
+                if (item.id != itemId) item
+                else when (item) {
+                    is HomeItem.BuiltInWidget -> item.copy(row = row, col = col, spanX = sx, spanY = sy)
+                    is HomeItem.SystemWidget -> item.copy(row = row, col = col, spanX = sx, spanY = sy)
+                    else -> item
+                }
+            }
+            val updated = current.copy(items = updatedItems)
+            _layout.value = updated
+            layoutStore.saveLayout(updated)
+        }
+    }
+
+    fun checkForUpdate() {
+        viewModelScope.launch {
+            _updateState.value = UpdateCheckUiState.Checking
+            val res = updateChecker.checkForUpdate(appVersionName)
+            _updateState.value = res.fold(
+                onSuccess = { UpdateCheckUiState.Ready(it) },
+                onFailure = { UpdateCheckUiState.Error("Не удалось подключиться к HerStore") }
+            )
+        }
+    }
+
+    fun lockScreen(): Boolean = HerLockAccessibilityService.lockScreen()
 
     fun getAppShortcuts(app: AppInfo): List<AppShortcutOption> = appRepository.getAppShortcuts(app)
 
@@ -299,6 +418,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun removeHomeItem(itemId: String) {
         viewModelScope.launch {
             val current = _layout.value
+            val removed = current.items.firstOrNull { it.id == itemId }
+            if (removed is HomeItem.SystemWidget) {
+                systemWidgetController.deleteWidgetId(removed.appWidgetId)
+            }
             val updated = current.copy(items = current.items.filterNot { it.id == itemId })
             _layout.value = updated
             layoutStore.saveLayout(updated)
@@ -375,15 +498,54 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         is HomeItem.AppShortcut -> item.copy(page = page, row = row, col = col)
         is HomeItem.FolderItem -> item.copy(page = page, row = row, col = col)
         is HomeItem.BuiltInWidget -> item.copy(page = page, row = row, col = col)
+        is HomeItem.SystemWidget -> item.copy(page = page, row = row, col = col)
     }
 
     fun renameFolder(folderId: String, newTitle: String) {
         viewModelScope.launch {
             val current = _layout.value
+            val safeTitle = newTitle.ifBlank { "Папка" }
+            val dockKey = LauncherLayout.dockFolderKey(folderId)
+            val updatedDockFolders = if (current.dockFolders.containsKey(dockKey)) {
+                current.dockFolders.toMutableMap().apply {
+                    this[dockKey]?.let { this[dockKey] = it.copy(title = safeTitle) }
+                }
+            } else current.dockFolders
+
             val updated = current.copy(
                 items = current.items.map {
-                    if (it is HomeItem.FolderItem && it.id == folderId) it.copy(title = newTitle.ifBlank { "Папка" }) else it
+                    if (it is HomeItem.FolderItem && it.id == folderId) it.copy(title = safeTitle) else it
+                },
+                dockFolders = updatedDockFolders
+            )
+            _layout.value = updated
+            layoutStore.saveLayout(updated)
+        }
+    }
+
+    fun reorderFolderApp(folderId: String, fromIndex: Int, toIndex: Int) {
+        viewModelScope.launch {
+            val current = _layout.value
+            fun reorderList(keys: List<String>): List<String> {
+                if (fromIndex !in keys.indices || toIndex !in keys.indices || fromIndex == toIndex) return keys
+                return keys.toMutableList().apply {
+                    val moved = removeAt(fromIndex)
+                    add(toIndex, moved)
                 }
+            }
+
+            val dockKey = LauncherLayout.dockFolderKey(folderId)
+            val updatedDockFolders = if (current.dockFolders.containsKey(dockKey)) {
+                current.dockFolders.toMutableMap().apply {
+                    this[dockKey]?.let { this[dockKey] = it.copy(appKeys = reorderList(it.appKeys)) }
+                }
+            } else current.dockFolders
+
+            val updated = current.copy(
+                items = current.items.map {
+                    if (it is HomeItem.FolderItem && it.id == folderId) it.copy(appKeys = reorderList(it.appKeys)) else it
+                },
+                dockFolders = updatedDockFolders
             )
             _layout.value = updated
             layoutStore.saveLayout(updated)
@@ -393,6 +555,32 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun removeAppFromFolder(folderId: String, appKey: String) {
         viewModelScope.launch {
             val current = _layout.value
+            val dockKey = LauncherLayout.dockFolderKey(folderId)
+            if (current.dockFolders.containsKey(dockKey)) {
+                val folder = current.dockFolders[dockKey] ?: return@launch
+                val remaining = folder.appKeys.filterNot { it == appKey }
+                val nextDockFolders = current.dockFolders.toMutableMap()
+                val nextDockKeys = current.dockKeys.toMutableList()
+                when {
+                    remaining.isEmpty() -> {
+                        nextDockFolders.remove(dockKey)
+                        nextDockKeys.remove(dockKey)
+                    }
+                    remaining.size == 1 -> {
+                        nextDockFolders.remove(dockKey)
+                        val idx = nextDockKeys.indexOf(dockKey)
+                        if (idx >= 0) nextDockKeys[idx] = remaining.first()
+                    }
+                    else -> {
+                        nextDockFolders[dockKey] = folder.copy(appKeys = remaining)
+                    }
+                }
+                val updated = current.copy(dockKeys = nextDockKeys, dockFolders = nextDockFolders)
+                _layout.value = updated
+                layoutStore.saveLayout(updated)
+                return@launch
+            }
+
             val newItems = mutableListOf<HomeItem>()
             for (item in current.items) {
                 if (item is HomeItem.FolderItem && item.id == folderId) {
@@ -421,12 +609,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun addAppToFolder(folderId: String, appKey: String) {
         viewModelScope.launch {
             val current = _layout.value
+            val dockKey = LauncherLayout.dockFolderKey(folderId)
+            val updatedDockFolders = if (current.dockFolders.containsKey(dockKey)) {
+                current.dockFolders.toMutableMap().apply {
+                    this[dockKey]?.let { this[dockKey] = it.copy(appKeys = (it.appKeys + appKey).distinct()) }
+                }
+            } else current.dockFolders
+
             val updated = current.copy(
                 items = current.items.map {
                     if (it is HomeItem.FolderItem && it.id == folderId) {
                         it.copy(appKeys = (it.appKeys + appKey).distinct())
                     } else it
-                }
+                },
+                dockFolders = updatedDockFolders
             )
             _layout.value = updated
             layoutStore.saveLayout(updated)
@@ -528,27 +724,57 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
             if (addToFolderId == folderId) return@launch
 
-            val withoutFromFolder = mutableListOf<HomeItem>()
-            for (item in current.items) {
-                if (item is HomeItem.FolderItem && item.id == folderId) {
-                    val remaining = item.appKeys.filterNot { it == appKey }
-                    if (remaining.size == 1) {
-                        withoutFromFolder += HomeItem.AppShortcut(
-                            id = UUID.randomUUID().toString(),
-                            page = item.page,
-                            row = item.row,
-                            col = item.col,
-                            componentKey = remaining.first()
-                        )
-                    } else if (remaining.isNotEmpty()) {
-                        withoutFromFolder += item.copy(appKeys = remaining)
+            val dockKey = LauncherLayout.dockFolderKey(folderId)
+            var nextDockKeys = current.dockKeys
+            var nextDockFolders = current.dockFolders
+            val withoutFromFolder = if (current.dockFolders.containsKey(dockKey)) {
+                val folder = current.dockFolders[dockKey]
+                if (folder != null) {
+                    val rem = folder.appKeys.filterNot { it == appKey }
+                    val df = current.dockFolders.toMutableMap()
+                    val dk = current.dockKeys.toMutableList()
+                    when {
+                        rem.isEmpty() -> {
+                            df.remove(dockKey)
+                            dk.remove(dockKey)
+                        }
+                        rem.size == 1 -> {
+                            df.remove(dockKey)
+                            val idx = dk.indexOf(dockKey)
+                            if (idx >= 0) dk[idx] = rem.first()
+                        }
+                        else -> df[dockKey] = folder.copy(appKeys = rem)
                     }
-                } else {
-                    withoutFromFolder += item
+                    nextDockKeys = dk
+                    nextDockFolders = df
+                }
+                current.items.toMutableList()
+            } else {
+                mutableListOf<HomeItem>().apply {
+                    for (item in current.items) {
+                        if (item is HomeItem.FolderItem && item.id == folderId) {
+                            val remaining = item.appKeys.filterNot { it == appKey }
+                            if (remaining.size == 1) {
+                                add(
+                                    HomeItem.AppShortcut(
+                                        id = UUID.randomUUID().toString(),
+                                        page = item.page,
+                                        row = item.row,
+                                        col = item.col,
+                                        componentKey = remaining.first()
+                                    )
+                                )
+                            } else if (remaining.isNotEmpty()) {
+                                add(item.copy(appKeys = remaining))
+                            }
+                        } else {
+                            add(item)
+                        }
+                    }
                 }
             }
 
-            val temp = current.copy(items = withoutFromFolder)
+            val temp = current.copy(items = withoutFromFolder, dockKeys = nextDockKeys, dockFolders = nextDockFolders)
             if (addToFolderId != null) {
                 val updatedItems = withoutFromFolder.map { item ->
                     if (item is HomeItem.FolderItem && item.id == addToFolderId) {
@@ -740,12 +966,88 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun dropFolderInDock(
+        folder: HomeItem.FolderItem,
+        targetSlot: Int,
+        fromHomeItemId: String? = null,
+        fromDockIndex: Int? = null
+    ) {
+        viewModelScope.launch {
+            val current = _layout.value
+            val dock = current.dockKeys.toMutableList()
+            val dockFolders = current.dockFolders.toMutableMap()
+            var items = current.items
+            val dockKey = LauncherLayout.dockFolderKey(folder.id)
+
+            if (fromDockIndex != null && fromDockIndex in dock.indices) {
+                val moved = dock.removeAt(fromDockIndex)
+                val dest = targetSlot.coerceIn(0, dock.size)
+                dock.add(dest, moved)
+            } else {
+                dockFolders[dockKey] = folder
+                dock.remove(dockKey)
+                val dest = targetSlot.coerceIn(0, dock.size)
+                if (dock.size >= 5) {
+                    val replaced = dock[targetSlot.coerceIn(0, dock.lastIndex)]
+                    if (LauncherLayout.isDockFolderKey(replaced)) dockFolders.remove(replaced)
+                    dock[targetSlot.coerceIn(0, dock.lastIndex)] = dockKey
+                } else {
+                    dock.add(dest, dockKey)
+                }
+                if (fromHomeItemId != null) {
+                    items = items.filterNot { it.id == fromHomeItemId }
+                }
+            }
+
+            val updated = current.copy(items = items, dockKeys = dock.take(5), dockFolders = dockFolders)
+            _layout.value = updated
+            layoutStore.saveLayout(updated)
+        }
+    }
+
+    fun dropDockFolderOnHome(dockIndex: Int, page: Int, row: Int, col: Int) {
+        viewModelScope.launch {
+            val current = _layout.value
+            val key = current.dockKeys.getOrNull(dockIndex) ?: return@launch
+            val folder = current.dockFolders[key] ?: return@launch
+            val prefs = settings.value
+            val clampedRow = row.coerceIn(0, (prefs.gridRows - 1).coerceAtLeast(0))
+            val clampedCol = col.coerceIn(0, (prefs.gridColumns - 1).coerceAtLeast(0))
+
+            val nextDock = current.dockKeys.toMutableList().apply { removeAt(dockIndex) }
+            val nextDockFolders = current.dockFolders.toMutableMap().apply { remove(key) }
+            val base = current.copy(dockKeys = nextDock, dockFolders = nextDockFolders)
+
+            val occupied = base.items.any {
+                it.page == page &&
+                    clampedRow in it.row until (it.row + it.spanY) &&
+                    clampedCol in it.col until (it.col + it.spanX)
+            }
+            val (targetRow, targetCol) = if (!occupied) {
+                clampedRow to clampedCol
+            } else {
+                findFreeRectOnPage(base, page, prefs.gridColumns, prefs.gridRows, 1, 1) ?: return@launch
+            }
+            val placed = folder.copy(page = page, row = targetRow, col = targetCol)
+            val updated = base.copy(
+                pageCount = maxOf(base.pageCount, page + 1),
+                items = base.items + placed
+            )
+            _layout.value = updated
+            layoutStore.saveLayout(updated)
+        }
+    }
+
     fun removeFromDockAt(index: Int) {
         viewModelScope.launch {
             val current = _layout.value
             if (index !in current.dockKeys.indices) return@launch
-            val dock = current.dockKeys.toMutableList().apply { removeAt(index) }
-            val updated = current.copy(dockKeys = dock)
+            val dock = current.dockKeys.toMutableList()
+            val removedKey = dock.removeAt(index)
+            val nextFolders = if (LauncherLayout.isDockFolderKey(removedKey)) {
+                current.dockFolders.toMutableMap().apply { remove(removedKey) }
+            } else current.dockFolders
+            val updated = current.copy(dockKeys = dock, dockFolders = nextFolders)
             _layout.value = updated
             layoutStore.saveLayout(updated)
         }
@@ -811,10 +1113,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 val safeSpanY = item.spanY.coerceAtMost(rows)
                 val fits = item.row + safeSpanY <= rows && item.col + safeSpanX <= cols
                 if (fits) {
-                    val norm = if (item is HomeItem.BuiltInWidget && (safeSpanX != item.spanX || safeSpanY != item.spanY)) {
-                        changed = true
-                        item.copy(spanX = safeSpanX, spanY = safeSpanY)
-                    } else item
+                    val norm = when {
+                        item is HomeItem.BuiltInWidget && (safeSpanX != item.spanX || safeSpanY != item.spanY) -> {
+                            changed = true
+                            item.copy(spanX = safeSpanX, spanY = safeSpanY)
+                        }
+                        item is HomeItem.SystemWidget && (safeSpanX != item.spanX || safeSpanY != item.spanY) -> {
+                            changed = true
+                            item.copy(spanX = safeSpanX, spanY = safeSpanY)
+                        }
+                        else -> item
+                    }
                     adjusted += norm
                 } else {
                     changed = true
@@ -831,6 +1140,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         is HomeItem.AppShortcut -> item.copy(page = targetPage, row = r, col = c)
                         is HomeItem.FolderItem -> item.copy(page = targetPage, row = r, col = c)
                         is HomeItem.BuiltInWidget -> item.copy(page = targetPage, row = r, col = c, spanX = safeSpanX, spanY = safeSpanY)
+                        is HomeItem.SystemWidget -> item.copy(page = targetPage, row = r, col = c, spanX = safeSpanX, spanY = safeSpanY)
                     }
                 }
             }
@@ -853,9 +1163,107 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun setShowSearchInDock(show: Boolean) = updatePrefs { it.copy(showSearchInDock = show) }
     fun setShowSuggestedApps(show: Boolean) = updatePrefs { it.copy(showSuggestedAppsInDrawer = show) }
-    fun setSwipeDownNotifications(enabled: Boolean) = updatePrefs { it.copy(swipeDownForNotifications = enabled) }
+    fun setSwipeDownAction(action: SwipeDownAction) = updatePrefs { it.copy(swipeDownAction = action) }
+    fun setDoubleTapToLock(enabled: Boolean) = updatePrefs { it.copy(doubleTapToLock = enabled) }
+    fun setShowNotificationDots(show: Boolean) = updatePrefs { it.copy(showNotificationDots = show) }
+    fun setFolderPreviewStyle(style: FolderPreviewStyle) = updatePrefs { it.copy(folderPreviewStyle = style) }
+    fun setAppAnimationStyle(style: AppAnimationStyle) = updatePrefs { it.copy(appAnimationStyle = style) }
+    fun setAnimationSpeed(speed: Float) = updatePrefs { it.copy(animationSpeed = speed.coerceIn(0.5f, 1.6f)) }
+    fun setWallpaperZoomOnLaunch(enabled: Boolean) = updatePrefs { it.copy(wallpaperZoomOnLaunch = enabled) }
+    fun setDimWallpaperInDark(enabled: Boolean) = updatePrefs { it.copy(dimWallpaperInDark = enabled) }
+    fun setHideStatusBar(hide: Boolean) = updatePrefs { it.copy(hideStatusBar = hide) }
+    fun setDrawerColumns(cols: Int) = updatePrefs { it.copy(drawerColumns = cols.coerceIn(4, 5)) }
 
-    fun updateGlassDock(transform: (com.herlauncher.app.model.GlassDockSettings) -> com.herlauncher.app.model.GlassDockSettings) {
+    fun applyStylePreset(preset: StylePreset) {
+        updatePrefs { current ->
+            when (preset) {
+                StylePreset.PIXEL_13 -> current.copy(
+                    paletteSource = PaletteSource.WALLPAPER_SYSTEM,
+                    paletteStyle = PaletteStyle.TONAL_SPOT,
+                    iconShape = IconShape.CIRCLE,
+                    iconThemeMode = IconThemeMode.ANDROID_13_THEMED,
+                    iconScale = 1.0f,
+                    showHomeLabels = true,
+                    showAtAGlance = true,
+                    showSearchInDock = true,
+                    folderPreviewStyle = FolderPreviewStyle.GRID_2X2,
+                    appAnimationStyle = AppAnimationStyle.PIXEL_SPRING,
+                    glassDock = GlassDockSettings(
+                        enabled = true,
+                        style = GlassStyle.FROSTED,
+                        opacity = 0.36f,
+                        blurRadiusDp = 18f,
+                        cornerRadiusDp = 28f,
+                        borderGlow = true,
+                        tintStrength = 0.25f,
+                        refractionStrength = 0.55f
+                    )
+                )
+                StylePreset.LIQUID_GLASS -> current.copy(
+                    paletteStyle = PaletteStyle.VIBRANT,
+                    iconShape = IconShape.SQUIRCLE,
+                    iconThemeMode = IconThemeMode.FORCE_MATERIAL_YOU,
+                    iconScale = 1.02f,
+                    showHomeLabels = true,
+                    showSearchInDock = true,
+                    folderPreviewStyle = FolderPreviewStyle.COVER,
+                    appAnimationStyle = AppAnimationStyle.FLUID_ZOOM,
+                    glassDock = GlassDockSettings(
+                        enabled = true,
+                        style = GlassStyle.LIQUID,
+                        opacity = 0.34f,
+                        blurRadiusDp = 26f,
+                        cornerRadiusDp = 32f,
+                        borderGlow = true,
+                        tintStrength = 0.42f,
+                        refractionStrength = 0.88f
+                    )
+                )
+                StylePreset.MINIMAL -> current.copy(
+                    paletteStyle = PaletteStyle.MONOCHROME,
+                    iconShape = IconShape.CIRCLE,
+                    iconThemeMode = IconThemeMode.FORCE_MATERIAL_YOU,
+                    iconScale = 0.94f,
+                    showHomeLabels = false,
+                    showDrawerLabels = true,
+                    showSearchInDock = false,
+                    folderPreviewStyle = FolderPreviewStyle.GRID_2X2,
+                    appAnimationStyle = AppAnimationStyle.SNAPPY,
+                    glassDock = current.glassDock.copy(
+                        enabled = true,
+                        style = GlassStyle.FROSTED,
+                        opacity = 0.26f,
+                        borderGlow = false
+                    )
+                )
+                StylePreset.HER_VIOLET -> current.copy(
+                    paletteSource = PaletteSource.PRESET,
+                    paletteStyle = PaletteStyle.EXPRESSIVE,
+                    seedColorArgb = MonetPresets.list.firstOrNull { it.id == "her_violet" }?.seedArgb
+                        ?: 0xFF6B4EFF.toInt(),
+                    iconShape = IconShape.SQUIRCLE,
+                    iconThemeMode = IconThemeMode.FORCE_MATERIAL_YOU,
+                    iconScale = 1.0f,
+                    showHomeLabels = true,
+                    showSearchInDock = true,
+                    folderPreviewStyle = FolderPreviewStyle.COVER,
+                    appAnimationStyle = AppAnimationStyle.PIXEL_SPRING,
+                    glassDock = GlassDockSettings(
+                        enabled = true,
+                        style = GlassStyle.LIQUID,
+                        opacity = 0.42f,
+                        blurRadiusDp = 24f,
+                        cornerRadiusDp = 30f,
+                        borderGlow = true,
+                        tintStrength = 0.50f,
+                        refractionStrength = 0.80f
+                    )
+                )
+            }
+        }
+    }
+
+    fun updateGlassDock(transform: (GlassDockSettings) -> GlassDockSettings) {
         updatePrefs { it.copy(glassDock = transform(it.glassDock)) }
     }
 

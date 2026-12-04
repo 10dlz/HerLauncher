@@ -1,46 +1,78 @@
 package com.herlauncher.app.model
 
 enum class ThemeMode(val title: String) {
-    SYSTEM("Как в системе"),
+    SYSTEM("Системная"),
     LIGHT("Светлая"),
     DARK("Тёмная")
 }
 
 enum class PaletteSource(val title: String, val subtitle: String) {
-    WALLPAPER_SYSTEM("Цвета обоев", "Автоматически из текущих обоев системы"),
-    WALLPAPER_IMAGE("Из фото", "Извлечь палитру из выбранной картинки"),
-    PRESET("Готовые и свой цвет", "Выбрать оттенок Material You вручную")
+    WALLPAPER_SYSTEM("Цвета обоев", "Из текущих обоев"),
+    WALLPAPER_IMAGE("Из фото", "Палитра выбранного фото"),
+    PRESET("Свой цвет", "Палитра вручную")
 }
 
 enum class PaletteStyle(val title: String) {
-    TONAL_SPOT("Pixel Стандарт"),
+    TONAL_SPOT("Pixel"),
     VIBRANT("Насыщенный"),
     PASTEL("Пастельный"),
-    EXPRESSIVE("Выразительный"),
+    EXPRESSIVE("Контрастный"),
     MONOCHROME("Монохром")
 }
 
 enum class IconShape(val title: String) {
-    CIRCLE("Круг (Pixel)"),
+    CIRCLE("Круг"),
     SQUIRCLE("Сквиркл"),
-    ROUNDED_SQUARE("Закруглённый"),
+    ROUNDED_SQUARE("Квадрат"),
     TEARDROP("Капля"),
     PEBBLE("Галька")
 }
 
 enum class IconThemeMode(val title: String, val subtitle: String) {
-    ORIGINAL("Оригинальные", "Стандартные цветные значки приложений"),
-    ANDROID_13_THEMED("Тематические (Android 13)", "Только для приложений с поддержкой монохрома"),
-    FORCE_MATERIAL_YOU("Все в Material You", "Автоматически перекрашивать абсолютно все значки")
+    ORIGINAL("Оригинальные", "Обычные цветные значки"),
+    ANDROID_13_THEMED("Тематические", "Только с поддержкой Android 13"),
+    FORCE_MATERIAL_YOU("Все в Material You", "Единый стиль для всех значков")
+}
+
+enum class GlassStyle(val title: String) {
+    LIQUID("Жидкое стекло"),
+    FROSTED("Матовое")
+}
+
+enum class AppAnimationStyle(val title: String, val subtitle: String) {
+    PIXEL_SPRING("Пружина Pixel", "Плавный отскок при открытии и возврате"),
+    FLUID_ZOOM("Глубокий зум", "Выраженный зум рабочего стола"),
+    SNAPPY("Быстрая", "Минимальная задержка переключения"),
+    OFF("Выкл.", "Без анимаций переходов")
+}
+
+enum class SwipeDownAction(val title: String) {
+    NOTIFICATIONS("Шторка уведомлений"),
+    SEARCH("Поиск"),
+    NONE("Отключено")
+}
+
+enum class FolderPreviewStyle(val title: String) {
+    GRID_2X2("Сетка 2×2"),
+    COVER("Обложка")
+}
+
+enum class StylePreset(val title: String, val subtitle: String) {
+    PIXEL_13("Pixel 13", "Чистый Android 13"),
+    LIQUID_GLASS("Liquid Glass", "Оптическая линза и блики"),
+    MINIMAL("Минимализм", "Без лишних подписей"),
+    HER_VIOLET("Her Violet", "Фирменная палитра")
 }
 
 data class GlassDockSettings(
     val enabled: Boolean = true,
+    val style: GlassStyle = GlassStyle.LIQUID,
     val opacity: Float = 0.42f,
     val blurRadiusDp: Float = 22f,
     val cornerRadiusDp: Float = 28f,
     val borderGlow: Boolean = true,
-    val tintStrength: Float = 0.35f
+    val tintStrength: Float = 0.35f,
+    val refractionStrength: Float = 0.72f
 )
 
 data class MonetPreset(
@@ -51,14 +83,15 @@ data class MonetPreset(
 
 object MonetPresets {
     val list = listOf(
-        MonetPreset("pixel_blue", "Pixel Небо", 0xFF4C8BF5.toInt()),
-        MonetPreset("rose_pastel", "Нежный розовый", 0xFFD88C9A.toInt()),
-        MonetPreset("lime_olive", "Оливковый лайм", 0xFFA7C957.toInt()),
+        MonetPreset("pixel_blue", "Pixel", 0xFF4C8BF5.toInt()),
+        MonetPreset("her_violet", "Her Violet", 0xFF6B4EFF.toInt()),
+        MonetPreset("rose_pastel", "Розовый", 0xFFD88C9A.toInt()),
+        MonetPreset("lime_olive", "Оливковый", 0xFFA7C957.toInt()),
         MonetPreset("lavender", "Лаванда", 0xFF9B89D9.toInt()),
         MonetPreset("terracotta", "Терракота", 0xFFC97B63.toInt()),
         MonetPreset("sage", "Шалфей", 0xFF6B9E88.toInt()),
-        MonetPreset("amber", "Тёплый песок", 0xFFD8A45C.toInt()),
-        MonetPreset("ocean", "Глубокий океан", 0xFF3A7D8C.toInt())
+        MonetPreset("amber", "Песок", 0xFFD8A45C.toInt()),
+        MonetPreset("ocean", "Океан", 0xFF3A7D8C.toInt())
     )
 }
 
@@ -73,6 +106,7 @@ data class LauncherSettings(
     val activeIconPackPackage: String? = null,
     val gridColumns: Int = 4,
     val gridRows: Int = 5,
+    val drawerColumns: Int = 4,
     val showHomeLabels: Boolean = true,
     val showDrawerLabels: Boolean = true,
     val showAtAGlance: Boolean = true,
@@ -80,11 +114,22 @@ data class LauncherSettings(
     val weatherCity: String = "",
     val showSearchInDock: Boolean = true,
     val showSuggestedAppsInDrawer: Boolean = true,
-    val swipeDownForNotifications: Boolean = true,
+    val swipeDownAction: SwipeDownAction = SwipeDownAction.NOTIFICATIONS,
+    val doubleTapToLock: Boolean = false,
+    val showNotificationDots: Boolean = true,
+    val folderPreviewStyle: FolderPreviewStyle = FolderPreviewStyle.GRID_2X2,
+    val appAnimationStyle: AppAnimationStyle = AppAnimationStyle.PIXEL_SPRING,
+    val animationSpeed: Float = 1.0f,
+    val wallpaperZoomOnLaunch: Boolean = true,
+    val dimWallpaperInDark: Boolean = true,
+    val hideStatusBar: Boolean = false,
     val glassDock: GlassDockSettings = GlassDockSettings(),
     val hiddenAppKeys: Set<String> = emptySet(),
     val customLabels: Map<String, String> = emptyMap(),
     val customIconUriByKey: Map<String, String> = emptyMap(),
     val customWallpaperPath: String? = null,
     val useCustomWallpaperBackground: Boolean = false
-)
+) {
+    val swipeDownForNotifications: Boolean
+        get() = swipeDownAction == SwipeDownAction.NOTIFICATIONS
+}

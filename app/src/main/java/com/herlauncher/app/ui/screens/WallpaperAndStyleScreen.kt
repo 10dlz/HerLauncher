@@ -4,6 +4,10 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,23 +32,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Wallpaper
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,14 +67,24 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.herlauncher.app.icons.IconShapeHelper
+import com.herlauncher.app.model.FolderPreviewStyle
+import com.herlauncher.app.model.GlassDockSettings
+import com.herlauncher.app.model.GlassStyle
 import com.herlauncher.app.model.IconShape
 import com.herlauncher.app.model.IconThemeMode
 import com.herlauncher.app.model.LauncherSettings
 import com.herlauncher.app.model.MonetPresets
 import com.herlauncher.app.model.PaletteSource
 import com.herlauncher.app.model.PaletteStyle
+import com.herlauncher.app.model.StylePreset
 import com.herlauncher.app.model.ThemeMode
+import com.herlauncher.app.ui.components.LiquidGlassSegmentedBar
+import com.herlauncher.app.ui.components.LiquidGlassTab
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WallpaperAndStyleScreen(
     settings: LauncherSettings,
@@ -74,6 +93,7 @@ fun WallpaperAndStyleScreen(
     wallpaperBackdrop: ImageBitmap?,
     blurredBackdrop: ImageBitmap?,
     onBack: () -> Unit,
+    onApplyPreset: (StylePreset) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetPaletteSource: (PaletteSource) -> Unit,
     onSetPaletteStyle: (PaletteStyle) -> Unit,
@@ -81,13 +101,25 @@ fun WallpaperAndStyleScreen(
     onSetIconShape: (IconShape) -> Unit,
     onSetIconThemeMode: (IconThemeMode) -> Unit,
     onSetIconScale: (Float) -> Unit,
+    onSetFolderPreviewStyle: (FolderPreviewStyle) -> Unit,
     onSetGridSize: (Int, Int) -> Unit,
-    onUpdateGlass: ((com.herlauncher.app.model.GlassDockSettings) -> com.herlauncher.app.model.GlassDockSettings) -> Unit,
+    onSetDrawerColumns: (Int) -> Unit,
+    onUpdateGlass: ((GlassDockSettings) -> GlassDockSettings) -> Unit,
     onPickWallpaper: (Uri, Boolean) -> Unit,
     onClearCustomWallpaperBg: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
     var pendingWallpaperUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedTab by remember { mutableIntStateOf(0) }
+
+    val styleTabs = remember {
+        listOf(
+            LiquidGlassTab("presets", "Пресеты", Icons.Outlined.Tune),
+            LiquidGlassTab("colors", "Цвета", Icons.Outlined.Palette),
+            LiquidGlassTab("glass", "Стекло", Icons.Outlined.BlurOn),
+            LiquidGlassTab("icons", "Значки", Icons.Outlined.Apps)
+        )
+    }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -95,330 +127,450 @@ fun WallpaperAndStyleScreen(
         if (uri != null) pendingWallpaperUri = uri
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(scheme.surface)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = "Назад",
-                    tint = scheme.onSurface
-                )
-            }
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = "Обои и стиль",
-                style = MaterialTheme.typography.headlineMedium,
-                color = scheme.onSurface
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Live Miniature Home & Glass Dock Preview
-            LiveStylePreviewCard(
-                settings = settings,
-                isDark = isDark,
-                wallpaperBackdrop = wallpaperBackdrop,
-                blurredBackdrop = blurredBackdrop
-            )
-
-            // Wallpaper & Palette Picker Buttons
+        Column(modifier = Modifier.fillMaxSize()) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
-                    onClick = {
-                        imagePicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Выбрать фото / обои")
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Назад",
+                        tint = scheme.onSurface
+                    )
                 }
-                if (settings.useCustomWallpaperBackground) {
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "Обои и стиль",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = scheme.onSurface
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                LiveStylePreviewCard(
+                    settings = settings,
+                    isDark = isDark,
+                    wallpaperBackdrop = wallpaperBackdrop,
+                    blurredBackdrop = blurredBackdrop
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     OutlinedButton(
-                        onClick = onClearCustomWallpaperBg,
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
-                        Icon(Icons.Outlined.Wallpaper, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-
-            // Palette Section
-            StyleSectionCard(title = "Палитра") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PaletteSource.entries.forEach { src ->
-                        FilterChip(
-                            selected = settings.paletteSource == src,
-                            onClick = { onSetPaletteSource(src) },
-                            label = { Text(src.title) },
-                            shape = CircleShape
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                if (settings.paletteSource == PaletteSource.WALLPAPER_SYSTEM ||
-                    settings.paletteSource == PaletteSource.WALLPAPER_IMAGE
-                ) {
-                    Text(
-                        text = "Оттенки из обоев",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        wallpaperSeeds.forEach { argb ->
-                            SwatchCircle(
-                                seedColor = Color(argb),
-                                selected = settings.seedColorArgb == argb && settings.paletteSource == PaletteSource.PRESET,
-                                onClick = { onSetSeedColor(argb) }
+                        onClick = {
+                            imagePicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                }
-
-                Text(
-                    text = "Готовые палитры",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    MonetPresets.list.forEach { preset ->
-                        SwatchCircle(
-                            seedColor = Color(preset.seedArgb),
-                            selected = settings.seedColorArgb == preset.seedArgb &&
-                                settings.paletteSource == PaletteSource.PRESET,
-                            onClick = { onSetSeedColor(preset.seedArgb) }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "Характер палитры",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = scheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PaletteStyle.entries.forEach { style ->
-                        FilterChip(
-                            selected = settings.paletteStyle == style,
-                            onClick = { onSetPaletteStyle(style) },
-                            label = { Text(style.title) },
-                            shape = CircleShape
-                        )
-                    }
-                }
-            }
-
-            // Dark / Light Theme
-            StyleSectionCard(title = "Тема оформления") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ThemeMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = settings.themeMode == mode,
-                            onClick = { onSetThemeMode(mode) },
-                            label = { Text(mode.title) },
-                            shape = CircleShape
-                        )
-                    }
-                }
-            }
-
-            // Glass Dock Customizer
-            StyleSectionCard(title = "Стеклянная панель") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Матовое стекло", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Полупрозрачная нижняя панель с размытием",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = scheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = settings.glassDock.enabled,
-                        onCheckedChange = { enabled -> onUpdateGlass { it.copy(enabled = enabled) } }
-                    )
-                }
-
-                if (settings.glassDock.enabled) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LabeledSlider(
-                        label = "Плотность стекла (${(settings.glassDock.opacity * 100).toInt()}%)",
-                        value = settings.glassDock.opacity,
-                        range = 0.16f..0.82f,
-                        onValueChange = { v -> onUpdateGlass { it.copy(opacity = v) } }
-                    )
-                    LabeledSlider(
-                        label = "Размытие фона (${settings.glassDock.blurRadiusDp.toInt()} dp)",
-                        value = settings.glassDock.blurRadiusDp,
-                        range = 0f..32f,
-                        onValueChange = { v -> onUpdateGlass { it.copy(blurRadiusDp = v) } }
-                    )
-                    LabeledSlider(
-                        label = "Оттенок Material You (${(settings.glassDock.tintStrength * 100).toInt()}%)",
-                        value = settings.glassDock.tintStrength,
-                        range = 0f..0.90f,
-                        onValueChange = { v -> onUpdateGlass { it.copy(tintStrength = v) } }
-                    )
-                    LabeledSlider(
-                        label = "Скругление (${settings.glassDock.cornerRadiusDp.toInt()} dp)",
-                        value = settings.glassDock.cornerRadiusDp,
-                        range = 16f..36f,
-                        onValueChange = { v -> onUpdateGlass { it.copy(cornerRadiusDp = v) } }
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        },
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Text("Свечение контура стекла", style = MaterialTheme.typography.bodyLarge)
-                        Switch(
-                            checked = settings.glassDock.borderGlow,
-                            onCheckedChange = { glow -> onUpdateGlass { it.copy(borderGlow = glow) } }
-                        )
+                        Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Обои из галереи")
                     }
-                }
-            }
-
-            // Icons & Grid Section
-            StyleSectionCard(title = "Значки и сетка") {
-                IconThemeMode.entries.forEach { mode ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onSetIconThemeMode(mode) }
-                            .padding(vertical = 8.dp, horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(mode.title, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                mode.subtitle,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = scheme.onSurfaceVariant
-                            )
-                        }
-                        if (settings.iconThemeMode == mode) {
-                            Icon(Icons.Outlined.Check, contentDescription = null, tint = scheme.primary)
+                    if (settings.useCustomWallpaperBackground) {
+                        OutlinedButton(
+                            onClick = onClearCustomWallpaperBg,
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Icon(Icons.Outlined.Wallpaper, contentDescription = null, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-                Text("Форма значков", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    IconShape.entries.forEach { shape ->
-                        FilterChip(
-                            selected = settings.iconShape == shape,
-                            onClick = { onSetIconShape(shape) },
-                            label = { Text(shape.title) },
-                            shape = CircleShape
-                        )
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "style_tab_content"
+                ) { tab ->
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        when (tab) {
+                            0 -> {
+                                StyleSectionCard(title = "Быстрые пресеты") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        StylePreset.entries.chunked(2).forEach { pair ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                pair.forEach { preset ->
+                                                    Surface(
+                                                        shape = RoundedCornerShape(20.dp),
+                                                        color = scheme.surfaceContainerHigh,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clip(RoundedCornerShape(20.dp))
+                                                            .clickable { onApplyPreset(preset) }
+                                                    ) {
+                                                        Column(modifier = Modifier.padding(14.dp)) {
+                                                            Text(
+                                                                text = preset.title,
+                                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                                color = scheme.onSurface
+                                                            )
+                                                            Spacer(modifier = Modifier.height(2.dp))
+                                                            Text(
+                                                                text = preset.subtitle,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = scheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                StyleSectionCard(title = "Тема") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        ThemeMode.entries.forEach { mode ->
+                                            FilterChip(
+                                                selected = settings.themeMode == mode,
+                                                onClick = { onSetThemeMode(mode) },
+                                                label = { Text(mode.title) },
+                                                shape = CircleShape
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            1 -> {
+                                StyleSectionCard(title = "Палитра Material You") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        PaletteSource.entries.forEach { src ->
+                                            FilterChip(
+                                                selected = settings.paletteSource == src,
+                                                onClick = { onSetPaletteSource(src) },
+                                                label = { Text(src.title) },
+                                                shape = CircleShape
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    if (settings.paletteSource != PaletteSource.PRESET && wallpaperSeeds.isNotEmpty()) {
+                                        Text(
+                                            text = "Из обоев",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = scheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Row(
+                                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            wallpaperSeeds.forEach { argb ->
+                                                SwatchCircle(
+                                                    seedColor = Color(argb),
+                                                    selected = settings.seedColorArgb == argb && settings.paletteSource == PaletteSource.PRESET,
+                                                    onClick = { onSetSeedColor(argb) }
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                    }
+
+                                    Text(
+                                        text = "Оттенки",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = scheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        MonetPresets.list.forEach { preset ->
+                                            SwatchCircle(
+                                                seedColor = Color(preset.seedArgb),
+                                                selected = settings.seedColorArgb == preset.seedArgb &&
+                                                    settings.paletteSource == PaletteSource.PRESET,
+                                                onClick = { onSetSeedColor(preset.seedArgb) }
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Text(
+                                        text = "Контрастность",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = scheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        PaletteStyle.entries.forEach { style ->
+                                            FilterChip(
+                                                selected = settings.paletteStyle == style,
+                                                onClick = { onSetPaletteStyle(style) },
+                                                label = { Text(style.title) },
+                                                shape = CircleShape
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            2 -> {
+                                StyleSectionCard(title = "Нижняя панель") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Стеклянная панель", style = MaterialTheme.typography.titleMedium)
+                                        Switch(
+                                            checked = settings.glassDock.enabled,
+                                            onCheckedChange = { enabled -> onUpdateGlass { it.copy(enabled = enabled) } }
+                                        )
+                                    }
+
+                                    if (settings.glassDock.enabled) {
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            GlassStyle.entries.forEach { st ->
+                                                FilterChip(
+                                                    selected = settings.glassDock.style == st,
+                                                    onClick = { onUpdateGlass { it.copy(style = st) } },
+                                                    label = { Text(st.title) },
+                                                    shape = CircleShape
+                                                )
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        if (settings.glassDock.style == GlassStyle.LIQUID) {
+                                            LabeledSlider(
+                                                label = "Преломление линзы (${(settings.glassDock.refractionStrength * 100).toInt()}%)",
+                                                value = settings.glassDock.refractionStrength,
+                                                range = 0.20f..1.15f,
+                                                onValueChange = { v -> onUpdateGlass { it.copy(refractionStrength = v) } }
+                                            )
+                                        }
+                                        LabeledSlider(
+                                            label = "Плотность (${(settings.glassDock.opacity * 100).toInt()}%)",
+                                            value = settings.glassDock.opacity,
+                                            range = 0.16f..0.82f,
+                                            onValueChange = { v -> onUpdateGlass { it.copy(opacity = v) } }
+                                        )
+                                        LabeledSlider(
+                                            label = "Размытие (${settings.glassDock.blurRadiusDp.toInt()} dp)",
+                                            value = settings.glassDock.blurRadiusDp,
+                                            range = 0f..32f,
+                                            onValueChange = { v -> onUpdateGlass { it.copy(blurRadiusDp = v) } }
+                                        )
+                                        LabeledSlider(
+                                            label = "Оттенок (${(settings.glassDock.tintStrength * 100).toInt()}%)",
+                                            value = settings.glassDock.tintStrength,
+                                            range = 0f..0.90f,
+                                            onValueChange = { v -> onUpdateGlass { it.copy(tintStrength = v) } }
+                                        )
+                                        LabeledSlider(
+                                            label = "Скругление (${settings.glassDock.cornerRadiusDp.toInt()} dp)",
+                                            value = settings.glassDock.cornerRadiusDp,
+                                            range = 16f..36f,
+                                            onValueChange = { v -> onUpdateGlass { it.copy(cornerRadiusDp = v) } }
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text("Блик по контуру", style = MaterialTheme.typography.bodyLarge)
+                                            Switch(
+                                                checked = settings.glassDock.borderGlow,
+                                                onCheckedChange = { glow -> onUpdateGlass { it.copy(borderGlow = glow) } }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            else -> {
+                                StyleSectionCard(title = "Значки и сетка") {
+                                    IconThemeMode.entries.forEach { mode ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .clickable { onSetIconThemeMode(mode) }
+                                                .padding(vertical = 8.dp, horizontal = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(mode.title, style = MaterialTheme.typography.titleMedium)
+                                                Text(
+                                                    mode.subtitle,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = scheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (settings.iconThemeMode == mode) {
+                                                Icon(Icons.Outlined.Check, contentDescription = null, tint = scheme.primary)
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text("Форма значков", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        IconShape.entries.forEach { shape ->
+                                            FilterChip(
+                                                selected = settings.iconShape == shape,
+                                                onClick = { onSetIconShape(shape) },
+                                                label = { Text(shape.title) },
+                                                shape = CircleShape
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    LabeledSlider(
+                                        label = "Размер (${(settings.iconScale * 100).toInt()}%)",
+                                        value = settings.iconScale,
+                                        range = 0.80f..1.20f,
+                                        onValueChange = onSetIconScale
+                                    )
+
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text("Вид папок", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FolderPreviewStyle.entries.forEach { fStyle ->
+                                            FilterChip(
+                                                selected = settings.folderPreviewStyle == fStyle,
+                                                onClick = { onSetFolderPreviewStyle(fStyle) },
+                                                label = { Text(fStyle.title) },
+                                                shape = CircleShape
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text("Сетка рабочего стола", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(4 to 4, 4 to 5, 5 to 5, 5 to 6).forEach { (c, r) ->
+                                            FilterChip(
+                                                selected = settings.gridColumns == c && settings.gridRows == r,
+                                                onClick = { onSetGridSize(c, r) },
+                                                label = { Text("${c}×${r}") },
+                                                shape = CircleShape
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text("Колонки меню приложений", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(4, 5).forEach { cols ->
+                                            FilterChip(
+                                                selected = settings.drawerColumns == cols,
+                                                onClick = { onSetDrawerColumns(cols) },
+                                                label = { Text("$cols в ряд") },
+                                                shape = CircleShape
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-                LabeledSlider(
-                    label = "Размер значков (${(settings.iconScale * 100).toInt()}%)",
-                    value = settings.iconScale,
-                    range = 0.80f..1.20f,
-                    onValueChange = onSetIconScale
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-                Text("Сетка рабочего стола", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(4 to 4, 4 to 5, 5 to 5, 5 to 6).forEach { (c, r) ->
-                        FilterChip(
-                            selected = settings.gridColumns == c && settings.gridRows == r,
-                            onClick = { onSetGridSize(c, r) },
-                            label = { Text("${c}×${r}") },
-                            shape = CircleShape
-                        )
-                    }
-                }
+                Spacer(modifier = Modifier.height(92.dp))
             }
-
-            Spacer(modifier = Modifier.height(20.dp))
         }
+
+        // Interactive Liquid Glass Floating Navigation Pill (tap or glide across tabs)
+        LiquidGlassSegmentedBar(
+            tabs = styleTabs,
+            selectedIndex = selectedTab,
+            onSelectIndex = { selectedTab = it },
+            isDark = isDark,
+            refractionStrength = settings.glassDock.refractionStrength,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 10.dp)
+        )
     }
 
     pendingWallpaperUri?.let { uri ->
-        AlertDialog(
+        ModalBottomSheet(
             onDismissRequest = { pendingWallpaperUri = null },
-            title = { Text("Применить изображение") },
-            text = { Text("Установить картинку как системные обои телефона или использовать её только внутри HerLauncher для палитры и стеклянного размытия?") },
-            confirmButton = {
-                TextButton(onClick = {
-                    onPickWallpaper(uri, true)
-                    pendingWallpaperUri = null
-                }) { Text("Системные обои") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    onPickWallpaper(uri, false)
-                    pendingWallpaperUri = null
-                }) { Text("Только в лаунчере") }
+            containerColor = scheme.surfaceContainerLow,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Применить обои", style = MaterialTheme.typography.titleLarge)
+                Button(
+                    onClick = {
+                        onPickWallpaper(uri, true)
+                        pendingWallpaperUri = null
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Системные обои")
+                }
+                OutlinedButton(
+                    onClick = {
+                        onPickWallpaper(uri, false)
+                        pendingWallpaperUri = null
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Только в HerLauncher")
+                }
             }
-        )
+        }
     }
 }
 
@@ -432,11 +584,15 @@ private fun LiveStylePreviewCard(
     val scheme = MaterialTheme.colorScheme
     val iconShape = remember(settings.iconShape) { IconShapeHelper.toComposeShape(settings.iconShape) }
     val glass = settings.glassDock
+    val isLiquid = glass.enabled && glass.style == GlassStyle.LIQUID
+    val dateText = remember {
+        SimpleDateFormat("EEE, d MMM", Locale("ru")).format(Date()).replaceFirstChar { it.uppercase() }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(210.dp)
+            .height(200.dp)
             .clip(RoundedCornerShape(28.dp))
             .background(
                 Brush.linearGradient(
@@ -463,51 +619,76 @@ private fun LiveStylePreviewCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Mini At a Glance + Widget
             Column {
                 Text(
-                    text = "Среда, 2 дек.",
+                    text = dateText,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = Color.White
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    repeat(4) {
+                    val sampleColors = listOf(
+                        scheme.primaryContainer,
+                        scheme.secondaryContainer,
+                        scheme.tertiaryContainer,
+                        scheme.primary
+                    )
+                    sampleColors.forEachIndexed { idx, col ->
                         Box(
                             modifier = Modifier
-                                .size(38.dp * settings.iconScale)
+                                .size(36.dp * settings.iconScale)
                                 .clip(iconShape)
                                 .background(
-                                    if (settings.iconThemeMode == IconThemeMode.ORIGINAL) scheme.tertiary
+                                    if (settings.iconThemeMode == IconThemeMode.ORIGINAL) col
                                     else scheme.primaryContainer
+                                )
+                                .border(
+                                    width = if (idx == 0) 0.dp else 0.dp,
+                                    color = Color.Transparent,
+                                    shape = iconShape
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                tint = if (settings.iconThemeMode == IconThemeMode.ORIGINAL) scheme.onTertiary
-                                else scheme.onPrimaryContainer,
-                                modifier = Modifier.size(18.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (settings.iconThemeMode == IconThemeMode.ORIGINAL && idx == 3) scheme.onPrimary
+                                        else scheme.onPrimaryContainer.copy(alpha = 0.72f)
+                                    )
                             )
                         }
                     }
                 }
             }
 
-            // Mini Glass Dock Preview
             val dockShape = RoundedCornerShape((glass.cornerRadiusDp * 0.72f).dp)
+            val rimBrush = if (isLiquid) {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.85f),
+                        Color(0xFF38BDF8).copy(alpha = 0.35f * glass.refractionStrength),
+                        Color(0xFFF59E0B).copy(alpha = 0.32f * glass.refractionStrength),
+                        Color.White.copy(alpha = 0.35f)
+                    )
+                )
+            } else {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (isDark) 0.28f else 0.65f),
+                        Color.White.copy(alpha = 0.12f)
+                    )
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(dockShape)
                     .then(
                         if (glass.enabled && glass.borderGlow) {
-                            Modifier.border(
-                                1.dp,
-                                Color.White.copy(alpha = if (isDark) 0.28f else 0.65f),
-                                dockShape
-                            )
+                            Modifier.border(if (isLiquid) 1.4.dp else 1.dp, rimBrush, dockShape)
                         } else Modifier
                     )
             ) {
@@ -553,13 +734,15 @@ private fun LiveStylePreviewCard(
                             )
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(16.dp)
-                            .clip(CircleShape)
-                            .background(scheme.surfaceContainerLowest.copy(alpha = 0.55f))
-                    )
+                    if (settings.showSearchInDock) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(16.dp)
+                                .clip(CircleShape)
+                                .background(scheme.surfaceContainerLowest.copy(alpha = 0.55f))
+                        )
+                    }
                 }
             }
         }

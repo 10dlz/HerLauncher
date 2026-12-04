@@ -53,12 +53,32 @@ sealed interface HomeItem {
         val widgetType: BuiltInWidgetType,
         val noteText: String = ""
     ) : HomeItem
+
+    data class SystemWidget(
+        override val id: String,
+        override val page: Int,
+        override val row: Int,
+        override val col: Int,
+        override val spanX: Int,
+        override val spanY: Int,
+        val appWidgetId: Int,
+        val providerClass: String = ""
+    ) : HomeItem
 }
 
 data class LauncherLayout(
     val pageCount: Int = 2,
     val items: List<HomeItem> = emptyList(),
     val dockKeys: List<String> = emptyList(),
+    val dockFolders: Map<String, HomeItem.FolderItem> = emptyMap(),
     val appLaunchCounts: Map<String, Int> = emptyMap(),
     val recentAppKeys: List<String> = emptyList()
-)
+) {
+    companion object {
+        const val DOCK_FOLDER_PREFIX = "folder:"
+
+        fun dockFolderKey(folderId: String): String = "$DOCK_FOLDER_PREFIX$folderId"
+        fun isDockFolderKey(key: String): Boolean = key.startsWith(DOCK_FOLDER_PREFIX)
+        fun extractDockFolderId(key: String): String = key.removePrefix(DOCK_FOLDER_PREFIX)
+    }
+}

@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">HerLauncher</string>
+    <string name="notif_service_label">HerLauncher — точки уведомлений</string>
+    <string name="lock_service_label">HerLauncher — блокировка двойным касанием</string>
+    <string name="lock_service_description">Используется только для блокировки экрана двойным нажатием по рабочему столу. Не читает содержимое экрана.</string>
 </resources>

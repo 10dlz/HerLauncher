@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Offset
 sealed interface DragSource {
     data class Home(val item: HomeItem) : DragSource
     data class Dock(val index: Int, val app: AppInfo) : DragSource
+    data class DockFolder(val index: Int, val folder: HomeItem.FolderItem) : DragSource
     data class Drawer(val app: AppInfo) : DragSource
     data class Folder(val folderId: String, val app: AppInfo) : DragSource
 }

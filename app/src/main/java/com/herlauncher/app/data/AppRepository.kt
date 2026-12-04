@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
+import com.herlauncher.app.model.AppAnimationStyle
 import com.herlauncher.app.model.AppInfo
 import com.herlauncher.app.model.AppShortcutOption
 import kotlinx.coroutines.CoroutineScope
@@ -107,21 +108,21 @@ class AppRepository(private val context: Context) {
     fun launchApp(
         app: AppInfo,
         hostView: android.view.View? = null,
-        sourceBounds: Rect? = null
+        sourceBounds: Rect? = null,
+        animationStyle: AppAnimationStyle = AppAnimationStyle.PIXEL_SPRING
     ): Boolean {
         return runCatching {
-            val opts = if (hostView != null && sourceBounds != null) {
+            val opts = if (hostView != null && sourceBounds != null && animationStyle != AppAnimationStyle.OFF) {
                 val loc = IntArray(2)
                 hostView.getLocationOnScreen(loc)
                 val relX = (sourceBounds.left - loc[0]).coerceAtLeast(0)
                 val relY = (sourceBounds.top - loc[1]).coerceAtLeast(0)
-                ActivityOptions.makeClipRevealAnimation(
-                    hostView,
-                    relX,
-                    relY,
-                    sourceBounds.width().coerceAtLeast(1),
-                    sourceBounds.height().coerceAtLeast(1)
-                ).toBundle()
+                val w = sourceBounds.width().coerceAtLeast(1)
+                val h = sourceBounds.height().coerceAtLeast(1)
+                when (animationStyle) {
+                    AppAnimationStyle.FLUID_ZOOM -> ActivityOptions.makeScaleUpAnimation(hostView, relX, relY, w, h)
+                    else -> ActivityOptions.makeClipRevealAnimation(hostView, relX, relY, w, h)
+                }.toBundle()
             } else {
                 ActivityOptions.makeBasic().toBundle()
             }

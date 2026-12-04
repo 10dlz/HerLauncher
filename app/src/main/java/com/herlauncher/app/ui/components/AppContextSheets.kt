@@ -1,11 +1,14 @@
 package com.herlauncher.app.ui.components
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,10 +27,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
 import androidx.compose.material.icons.automirrored.outlined.Shortcut
 import androidx.compose.material.icons.outlined.AddBox
+import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PushPin
@@ -50,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,14 +64,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
+import com.herlauncher.app.data.SystemWidgetProviderEntry
 import com.herlauncher.app.icons.IconEngine
 import com.herlauncher.app.model.AppInfo
 import com.herlauncher.app.model.AppShortcutOption
 import com.herlauncher.app.model.BuiltInWidgetType
 import com.herlauncher.app.model.HomeItem
 import com.herlauncher.app.model.LauncherSettings
+import com.herlauncher.app.service.AppNotificationBadge
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,6 +86,7 @@ fun AppActionSheet(
     app: AppInfo,
     displayLabel: String,
     shortcuts: List<AppShortcutOption>,
+    notificationBadge: AppNotificationBadge?,
     isOnHomeGrid: Boolean,
     isInDock: Boolean,
     folderContextId: String?,
@@ -115,8 +130,7 @@ fun AppActionSheet(
                     onWallpaperSurface = false,
                     iconSize = 46.dp,
                     enableDrag = false,
-                    onLaunch = { _, _ -> },
-                    modifier = Modifier
+                    onLaunch = { _, _ -> }
                 )
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -130,6 +144,56 @@ fun AppActionSheet(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            if (notificationBadge != null && (notificationBadge.latestTitle.isNotEmpty() || notificationBadge.latestText.isNotEmpty())) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.NotificationsActive,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            if (notificationBadge.latestTitle.isNotEmpty()) {
+                                Text(
+                                    text = notificationBadge.latestTitle,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (notificationBadge.latestText.isNotEmpty()) {
+                                Text(
+                                    text = notificationBadge.latestText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.86f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (notificationBadge.count > 1) {
+                            Text(
+                                text = "+${notificationBadge.count - 1}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
                 }
             }
 
@@ -183,7 +247,7 @@ fun AppActionSheet(
                     } else {
                         SheetRowItem(
                             icon = Icons.AutoMirrored.Outlined.AddToHomeScreen,
-                            title = "Добавить на главный экран",
+                            title = "На главный экран",
                             onClick = {
                                 onDismiss()
                                 onAddToHome()
@@ -193,7 +257,7 @@ fun AppActionSheet(
 
                     SheetRowItem(
                         icon = Icons.Outlined.PushPin,
-                        title = if (isInDock) "Убрать из панели" else "Закрепить в панель",
+                        title = if (isInDock) "Убрать из панели" else "В нижнюю панель",
                         onClick = {
                             onDismiss()
                             onToggleDock()
@@ -209,7 +273,7 @@ fun AppActionSheet(
                     )
                     SheetRowItem(
                         icon = Icons.Outlined.VisibilityOff,
-                        title = "Скрыть приложение",
+                        title = "Скрыть",
                         onClick = {
                             onDismiss()
                             onHideApp()
@@ -276,7 +340,7 @@ fun FolderActionSheet(
                     nameDraft = it
                     onRename(it)
                 },
-                label = { Text("Название папки") },
+                label = { Text("Название") },
                 singleLine = true,
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -312,10 +376,17 @@ fun FolderActionSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WidgetActionSheet(
-    widget: HomeItem.BuiltInWidget,
+    widget: HomeItem,
     onDismiss: () -> Unit,
+    onStartResize: () -> Unit,
     onRemove: () -> Unit
 ) {
+    val title = when (widget) {
+        is HomeItem.BuiltInWidget -> widget.widgetType.title
+        is HomeItem.SystemWidget -> "Виджет (${widget.spanX}×${widget.spanY})"
+        else -> "Виджет"
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -329,20 +400,30 @@ fun WidgetActionSheet(
                 .padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(widget.widgetType.title, style = MaterialTheme.typography.titleLarge)
+            Text(title, style = MaterialTheme.typography.titleLarge)
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer
             ) {
-                SheetRowItem(
-                    icon = Icons.Outlined.DeleteOutline,
-                    title = "Убрать с экрана",
-                    tint = MaterialTheme.colorScheme.error,
-                    onClick = {
-                        onDismiss()
-                        onRemove()
-                    }
-                )
+                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    SheetRowItem(
+                        icon = Icons.Outlined.AspectRatio,
+                        title = "Изменить размер",
+                        onClick = {
+                            onDismiss()
+                            onStartResize()
+                        }
+                    )
+                    SheetRowItem(
+                        icon = Icons.Outlined.DeleteOutline,
+                        title = "Убрать с экрана",
+                        tint = MaterialTheme.colorScheme.error,
+                        onClick = {
+                            onDismiss()
+                            onRemove()
+                        }
+                    )
+                }
             }
         }
     }
@@ -494,9 +575,31 @@ fun HomeOptionsSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddWidgetSheet(
+    systemWidgets: List<SystemWidgetProviderEntry>,
+    isDark: Boolean,
+    refractionStrength: Float,
     onDismiss: () -> Unit,
-    onSelectWidget: (BuiltInWidgetType) -> Unit
+    onSelectBuiltInWidget: (BuiltInWidgetType) -> Unit,
+    onSelectSystemWidget: (SystemWidgetProviderEntry) -> Unit
 ) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var searchQuery by remember { mutableStateOf("") }
+
+    val tabs = remember {
+        listOf(
+            LiquidGlassTab("builtin", "Встроенные", Icons.Outlined.Widgets),
+            LiquidGlassTab("system", "Системные", Icons.Outlined.Apps)
+        )
+    }
+
+    val filteredSystem = remember(systemWidgets, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) systemWidgets
+        else systemWidgets.filter {
+            it.appLabel.contains(q, ignoreCase = true) || it.widgetLabel.contains(q, ignoreCase = true)
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -507,49 +610,145 @@ fun AddWidgetSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = "Виджеты",
-                style = MaterialTheme.typography.titleLarge
+            Text("Виджеты", style = MaterialTheme.typography.titleLarge)
+
+            LiquidGlassSegmentedBar(
+                tabs = tabs,
+                selectedIndex = selectedTab,
+                onSelectIndex = { selectedTab = it },
+                isDark = isDark,
+                refractionStrength = refractionStrength,
+                barHeight = 54.dp,
+                modifier = Modifier.fillMaxWidth()
             )
-            BuiltInWidgetType.entries.forEach { widgetType ->
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable {
-                            onDismiss()
-                            onSelectWidget(widgetType)
-                        }
-                ) {
-                    Row(
+
+            if (selectedTab == 0) {
+                BuiltInWidgetType.entries.forEach { widgetType ->
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable {
+                                onDismiss()
+                                onSelectBuiltInWidget(widgetType)
+                            }
                     ) {
-                        Column {
-                            Text(
-                                text = widgetType.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "${widgetType.defaultSpanX}×${widgetType.defaultSpanY}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    text = widgetType.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${widgetType.defaultSpanX}×${widgetType.defaultSpanY}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Outlined.Widgets,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                        Icon(
-                            imageVector = Icons.Outlined.Widgets,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                    }
+                }
+            } else {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Поиск виджетов") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(
+                        items = filteredSystem,
+                        key = { "${it.info.provider.flattenToShortString()}_${it.widgetLabel}" }
+                    ) { entry ->
+                        val previewBmp = remember(entry.info.provider) {
+                            runCatching {
+                                entry.previewDrawable?.toBitmap(
+                                    width = 112,
+                                    height = 112,
+                                    config = Bitmap.Config.ARGB_8888
+                                )?.asImageBitmap()
+                            }.getOrNull()
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable {
+                                    onDismiss()
+                                    onSelectSystemWidget(entry)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (previewBmp != null) {
+                                        Image(
+                                            bitmap = previewBmp,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier.size(44.dp)
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Outlined.Widgets,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = entry.widgetLabel,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${entry.appLabel} · ${entry.spanX}×${entry.spanY}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

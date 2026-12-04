@@ -35,12 +35,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,6 +81,7 @@ import com.herlauncher.app.icons.IconEngine
 import com.herlauncher.app.model.AppInfo
 import com.herlauncher.app.model.LauncherLayout
 import com.herlauncher.app.model.LauncherSettings
+import com.herlauncher.app.service.AppNotificationBadge
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -89,6 +93,8 @@ fun DrawerOverlay(
     drawerProgressProvider: () -> Float,
     focusSearchOnOpen: Boolean,
     apps: List<AppInfo>,
+    hiddenApps: List<AppInfo>,
+    notificationBadges: Map<String, AppNotificationBadge>,
     layout: LauncherLayout,
     settings: LauncherSettings,
     isDark: Boolean,
@@ -117,6 +123,18 @@ fun DrawerOverlay(
     val focusRequester = remember { FocusRequester() }
 
     var searchQuery by remember { mutableStateOf("") }
+    var selectedTab by remember { mutableIntStateOf(0) }
+
+    val drawerTabs = remember(hiddenApps.isNotEmpty()) {
+        buildList {
+            add(LiquidGlassTab("all", "Все", Icons.Outlined.Apps))
+            add(LiquidGlassTab("frequent", "Частые", Icons.Outlined.History))
+            if (hiddenApps.isNotEmpty()) {
+                add(LiquidGlassTab("hidden", "Скрытые", Icons.Outlined.VisibilityOff))
+            }
+        }
+    }
+    val safeSelectedTab = selectedTab.coerceIn(0, drawerTabs.lastIndex)
 
     LaunchedEffect(isFullyOpen, focusSearchOnOpen) {
         if (isFullyOpen && focusSearchOnOpen && !hiddenForDragOut) {
@@ -143,13 +161,35 @@ fun DrawerOverlay(
         apps.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { getDisplayLabel(it) })
     }
 
-    val filteredApps = remember(sortedApps, searchQuery, settings.customLabels) {
+    val frequentApps = remember(sortedApps, layout.appLaunchCounts, layout.recentAppKeys) {
+        val byKey = sortedApps.associateBy { it.key }
+        buildList {
+            for (k in layout.recentAppKeys) {
+                byKey[k]?.let { if (it !in this) add(it) }
+            }
+            layout.appLaunchCounts.entries
+                .sortedByDescending { it.value }
+                .mapNotNull { byKey[it.key] }
+                .forEach { if (it !in this) add(it) }
+            if (isEmpty()) addAll(sortedApps.take(12))
+        }
+    }
+
+    val activeSourceApps = remember(safeSelectedTab, sortedApps, frequentApps, hiddenApps) {
+        when (safeSelectedTab) {
+            1 -> frequentApps
+            2 -> hiddenApps.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { getDisplayLabel(it) })
+            else -> sortedApps
+        }
+    }
+
+    val filteredApps = remember(activeSourceApps, searchQuery, settings.customLabels) {
         val q = searchQuery.trim()
         if (q.isEmpty()) {
-            sortedApps
+            activeSourceApps
         } else {
             val translit = qwertyToCyrillicOrLatin(q)
-            sortedApps.filter { app ->
+            activeSourceApps.filter { app ->
                 val label = getDisplayLabel(app)
                 label.contains(q, ignoreCase = true) ||
                     label.contains(translit, ignoreCase = true) ||
@@ -158,7 +198,7 @@ fun DrawerOverlay(
         }
     }
 
-    val suggestedApps = remember(sortedApps, layout.appLaunchCounts, layout.recentAppKeys, settings.gridColumns) {
+    val suggestedApps = remember(sortedApps, layout.appLaunchCounts, layout.recentAppKeys, settings.drawerColumns) {
         val byKey = sortedApps.associateBy { it.key }
         val ranked = buildList {
             for (k in layout.recentAppKeys) {
@@ -171,11 +211,11 @@ fun DrawerOverlay(
                 if (app !in this) add(app)
             }
             for (app in sortedApps) {
-                if (size >= settings.gridColumns) break
+                if (size >= settings.drawerColumns) break
                 if (app !in this) add(app)
             }
         }
-        ranked.take(settings.gridColumns)
+        ranked.take(settings.drawerColumns)
     }
 
     val mathResult = remember(searchQuery) { evaluateSimpleMath(searchQuery) }
@@ -376,6 +416,7 @@ fun DrawerOverlay(
                     .fillMaxWidth()
             ) {
                 val showSuggestions = searchQuery.isBlank() &&
+                    safeSelectedTab == 0 &&
                     settings.showSuggestedAppsInDrawer &&
                     suggestedApps.isNotEmpty()
 
@@ -383,12 +424,12 @@ fun DrawerOverlay(
 
                 LazyVerticalGrid(
                     state = gridState,
-                    columns = GridCells.Fixed(settings.gridColumns),
+                    columns = GridCells.Fixed(settings.drawerColumns),
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 34.dp,
                         top = 10.dp,
-                        bottom = 28.dp
+                        bottom = 96.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -416,6 +457,7 @@ fun DrawerOverlay(
                                             isDark = isDark,
                                             showLabel = settings.showDrawerLabels,
                                             onWallpaperSurface = false,
+                                            hasNotificationDot = notificationBadges.containsKey(app.packageName),
                                             onLaunch = { v, rect -> onLaunchApp(app, v, rect) },
                                             onDragStart = { offset -> onDragStartApp(app, offset) },
                                             onDrag = onDragApp,
@@ -445,6 +487,7 @@ fun DrawerOverlay(
                             isDark = isDark,
                             showLabel = settings.showDrawerLabels,
                             onWallpaperSurface = false,
+                            hasNotificationDot = notificationBadges.containsKey(app.packageName),
                             onLaunch = { v, rect -> onLaunchApp(app, v, rect) },
                             onDragStart = { offset -> onDragStartApp(app, offset) },
                             onDrag = onDragApp,
@@ -495,7 +538,7 @@ fun DrawerOverlay(
                 }
 
                 // Alphabetical scrubber
-                if (letters.size > 3 && searchQuery.isBlank()) {
+                if (letters.size > 3 && searchQuery.isBlank() && safeSelectedTab == 0) {
                     var scrubberHeight by remember { mutableIntStateOf(1) }
                     Column(
                         modifier = Modifier
@@ -581,6 +624,24 @@ fun DrawerOverlay(
                             )
                         }
                     }
+                }
+
+                if (searchQuery.isBlank()) {
+                    LiquidGlassSegmentedBar(
+                        tabs = drawerTabs,
+                        selectedIndex = safeSelectedTab,
+                        onSelectIndex = { idx ->
+                            selectedTab = idx
+                            scope.launch { gridState.scrollToItem(0) }
+                        },
+                        isDark = isDark,
+                        refractionStrength = settings.glassDock.refractionStrength,
+                        barHeight = 56.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(if (drawerTabs.size == 2) 0.68f else 0.86f)
+                            .padding(bottom = 8.dp)
+                    )
                 }
             }
         }

@@ -2,9 +2,11 @@ package com.herlauncher.app.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -34,23 +36,32 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Animation
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.Widgets
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -59,12 +70,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -72,7 +85,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.herlauncher.app.UpdateCheckUiState
+import com.herlauncher.app.model.AppAnimationStyle
 import com.herlauncher.app.model.AppInfo
+import com.herlauncher.app.model.FolderPreviewStyle
 import com.herlauncher.app.model.GlassDockSettings
 import com.herlauncher.app.model.IconPackInfo
 import com.herlauncher.app.model.IconShape
@@ -80,16 +96,24 @@ import com.herlauncher.app.model.IconThemeMode
 import com.herlauncher.app.model.LauncherSettings
 import com.herlauncher.app.model.PaletteSource
 import com.herlauncher.app.model.PaletteStyle
+import com.herlauncher.app.model.StylePreset
+import com.herlauncher.app.model.SwipeDownAction
 import com.herlauncher.app.model.ThemeMode
+import com.herlauncher.app.service.HerLockAccessibilityService
+import com.herlauncher.app.service.HerNotificationListenerService
 import com.herlauncher.app.theme.MonetColorEngine
+import kotlinx.coroutines.launch
 
 enum class SettingsPage {
     MAIN,
     WALLPAPER_STYLE,
+    ANIMATIONS,
     HOME_GESTURES,
+    NOTIFICATIONS,
     ICON_PACKS,
     DRAWER_HIDDEN,
-    BACKUP
+    BACKUP,
+    ABOUT
 }
 
 @Composable
@@ -98,6 +122,8 @@ fun SettingsScreen(
     settings: LauncherSettings,
     isDark: Boolean,
     isDefaultHome: Boolean,
+    appVersionName: String,
+    updateState: UpdateCheckUiState,
     allApps: List<AppInfo>,
     iconPacks: List<IconPackInfo>,
     wallpaperSeeds: List<Int>,
@@ -107,6 +133,7 @@ fun SettingsScreen(
     onRequestDefaultHomeIntent: () -> Intent,
     onRefreshDefaultHome: () -> Unit,
     onRefreshIconPacks: () -> Unit,
+    onApplyPreset: (StylePreset) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetPaletteSource: (PaletteSource) -> Unit,
     onSetPaletteStyle: (PaletteStyle) -> Unit,
@@ -114,8 +141,10 @@ fun SettingsScreen(
     onSetIconShape: (IconShape) -> Unit,
     onSetIconThemeMode: (IconThemeMode) -> Unit,
     onSetIconScale: (Float) -> Unit,
+    onSetFolderPreviewStyle: (FolderPreviewStyle) -> Unit,
     onSetActiveIconPack: (String?) -> Unit,
     onSetGridSize: (Int, Int) -> Unit,
+    onSetDrawerColumns: (Int) -> Unit,
     onSetShowHomeLabels: (Boolean) -> Unit,
     onSetShowDrawerLabels: (Boolean) -> Unit,
     onSetShowAtAGlance: (Boolean) -> Unit,
@@ -123,7 +152,14 @@ fun SettingsScreen(
     onSetWeatherCity: (String) -> Unit,
     onSetShowSearchInDock: (Boolean) -> Unit,
     onSetShowSuggestedApps: (Boolean) -> Unit,
-    onSetSwipeDownNotifications: (Boolean) -> Unit,
+    onSetSwipeDownAction: (SwipeDownAction) -> Unit,
+    onSetDoubleTapToLock: (Boolean) -> Unit,
+    onSetShowNotificationDots: (Boolean) -> Unit,
+    onSetAppAnimationStyle: (AppAnimationStyle) -> Unit,
+    onSetAnimationSpeed: (Float) -> Unit,
+    onSetWallpaperZoomOnLaunch: (Boolean) -> Unit,
+    onSetDimWallpaperInDark: (Boolean) -> Unit,
+    onSetHideStatusBar: (Boolean) -> Unit,
     onUpdateGlass: ((GlassDockSettings) -> GlassDockSettings) -> Unit,
     onPickWallpaper: (Uri, Boolean) -> Unit,
     onClearCustomWallpaperBg: () -> Unit,
@@ -131,6 +167,7 @@ fun SettingsScreen(
     onExportBackup: () -> String,
     onImportBackup: (String, (Boolean) -> Unit) -> Unit,
     onResetLayout: () -> Unit,
+    onCheckUpdate: () -> Unit,
     onOpenWidgetsSheet: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -166,6 +203,7 @@ fun SettingsScreen(
                     if (initialPage == SettingsPage.WALLPAPER_STYLE) onClose()
                     else currentPage = SettingsPage.MAIN
                 },
+                onApplyPreset = onApplyPreset,
                 onSetThemeMode = onSetThemeMode,
                 onSetPaletteSource = onSetPaletteSource,
                 onSetPaletteStyle = onSetPaletteStyle,
@@ -173,10 +211,20 @@ fun SettingsScreen(
                 onSetIconShape = onSetIconShape,
                 onSetIconThemeMode = onSetIconThemeMode,
                 onSetIconScale = onSetIconScale,
+                onSetFolderPreviewStyle = onSetFolderPreviewStyle,
                 onSetGridSize = onSetGridSize,
+                onSetDrawerColumns = onSetDrawerColumns,
                 onUpdateGlass = onUpdateGlass,
                 onPickWallpaper = onPickWallpaper,
                 onClearCustomWallpaperBg = onClearCustomWallpaperBg
+            )
+
+            SettingsPage.ANIMATIONS -> AnimationsSubscreen(
+                settings = settings,
+                onBack = { currentPage = SettingsPage.MAIN },
+                onSetStyle = onSetAppAnimationStyle,
+                onSetSpeed = onSetAnimationSpeed,
+                onSetWallpaperZoom = onSetWallpaperZoomOnLaunch
             )
 
             SettingsPage.HOME_GESTURES -> HomeAndGesturesSubscreen(
@@ -187,11 +235,20 @@ fun SettingsScreen(
                 onSetWeatherCity = onSetWeatherCity,
                 onSetShowSearchInDock = onSetShowSearchInDock,
                 onSetShowHomeLabels = onSetShowHomeLabels,
-                onSetSwipeDownNotifications = onSetSwipeDownNotifications,
+                onSetSwipeDownAction = onSetSwipeDownAction,
+                onSetDoubleTapToLock = onSetDoubleTapToLock,
+                onSetDimWallpaperInDark = onSetDimWallpaperInDark,
+                onSetHideStatusBar = onSetHideStatusBar,
                 onOpenWidgetsSheet = {
                     onClose()
                     onOpenWidgetsSheet()
                 }
+            )
+
+            SettingsPage.NOTIFICATIONS -> NotificationsSubscreen(
+                settings = settings,
+                onBack = { currentPage = SettingsPage.MAIN },
+                onSetShowDots = onSetShowNotificationDots
             )
 
             SettingsPage.ICON_PACKS -> IconPacksSubscreen(
@@ -210,6 +267,7 @@ fun SettingsScreen(
                 onBack = { currentPage = SettingsPage.MAIN },
                 onSetShowSuggestedApps = onSetShowSuggestedApps,
                 onSetShowDrawerLabels = onSetShowDrawerLabels,
+                onSetDrawerColumns = onSetDrawerColumns,
                 onToggleHiddenApp = onToggleHiddenApp
             )
 
@@ -220,16 +278,24 @@ fun SettingsScreen(
                 onResetLayout = onResetLayout
             )
 
+            SettingsPage.ABOUT -> AboutAndUpdatesSubscreen(
+                appVersionName = appVersionName,
+                updateState = updateState,
+                onBack = { currentPage = SettingsPage.MAIN },
+                onCheckUpdate = onCheckUpdate
+            )
+
             SettingsPage.MAIN -> PixelSettingsMainScreen(
                 isDark = isDark,
                 isDefaultHome = isDefaultHome,
+                appVersionName = appVersionName,
                 onBack = onClose,
                 onLaunchDefaultHome = {
                     runCatching {
                         defaultHomeLauncher.launch(onRequestDefaultHomeIntent())
                     }.onFailure {
                         runCatching {
-                            defaultHomeLauncher.launch(Intent(android.provider.Settings.ACTION_HOME_SETTINGS))
+                            defaultHomeLauncher.launch(Intent(Settings.ACTION_HOME_SETTINGS))
                         }
                     }
                 },
@@ -247,6 +313,7 @@ fun SettingsScreen(
 private fun PixelSettingsMainScreen(
     isDark: Boolean,
     isDefaultHome: Boolean,
+    appVersionName: String,
     onBack: () -> Unit,
     onLaunchDefaultHome: () -> Unit,
     onNavigate: (SettingsPage) -> Unit,
@@ -262,43 +329,61 @@ private fun PixelSettingsMainScreen(
         val onClick: () -> Unit
     )
 
-    val entries = remember(onNavigate, onOpenWidgets) {
+    val entries = remember(onNavigate, onOpenWidgets, appVersionName) {
         listOf(
             SettingEntry(
                 icon = Icons.Outlined.Palette,
                 title = "Обои и стиль",
-                subtitle = "Палитра, стеклянная панель, значки, сетка",
+                subtitle = "Пресеты, цвета, жидкое стекло, значки",
                 onClick = { onNavigate(SettingsPage.WALLPAPER_STYLE) }
             ),
             SettingEntry(
+                icon = Icons.Outlined.Animation,
+                title = "Анимации",
+                subtitle = "Открытие и возврат приложений 120 Гц",
+                onClick = { onNavigate(SettingsPage.ANIMATIONS) }
+            ),
+            SettingEntry(
                 icon = Icons.Outlined.Home,
-                title = "Главный экран",
-                subtitle = "Самое главное, погода, поиск, жесты",
+                title = "Главный экран и жесты",
+                subtitle = "Самое главное, свайпы, блокировка",
                 onClick = { onNavigate(SettingsPage.HOME_GESTURES) }
+            ),
+            SettingEntry(
+                icon = Icons.Outlined.Notifications,
+                title = "Уведомления",
+                subtitle = "Точки на значках и превью в меню",
+                onClick = { onNavigate(SettingsPage.NOTIFICATIONS) }
             ),
             SettingEntry(
                 icon = Icons.Outlined.Apps,
                 title = "Наборы значков",
-                subtitle = "Сторонние Icon Packs и стиль",
+                subtitle = "Сторонние Icon Packs",
                 onClick = { onNavigate(SettingsPage.ICON_PACKS) }
             ),
             SettingEntry(
                 icon = Icons.Outlined.Visibility,
                 title = "Меню приложений",
-                subtitle = "Рекомендации, подписи, скрытые",
+                subtitle = "Колонки, рекомендации, скрытые",
                 onClick = { onNavigate(SettingsPage.DRAWER_HIDDEN) }
             ),
             SettingEntry(
                 icon = Icons.Outlined.Widgets,
                 title = "Виджеты",
-                subtitle = "Часы, календарь, батарея, заметка",
+                subtitle = "Встроенные и системные виджеты",
                 onClick = onOpenWidgets
             ),
             SettingEntry(
                 icon = Icons.Outlined.Backup,
                 title = "Резервная копия",
-                subtitle = "Экспорт, импорт и сброс сетки",
+                subtitle = "JSON-бэкап и сброс сетки",
                 onClick = { onNavigate(SettingsPage.BACKUP) }
+            ),
+            SettingEntry(
+                icon = Icons.Outlined.Info,
+                title = "О приложении",
+                subtitle = "v$appVersionName · HerStore и GitHub",
+                onClick = { onNavigate(SettingsPage.ABOUT) }
             )
         )
     }
@@ -320,7 +405,6 @@ private fun PixelSettingsMainScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp)
     ) {
-        // Top row with back button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -338,7 +422,6 @@ private fun PixelSettingsMainScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Large Pixel Settings Title
         Text(
             text = "Настройки",
             style = MaterialTheme.typography.headlineLarge.copy(
@@ -350,7 +433,6 @@ private fun PixelSettingsMainScreen(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        // Signature Pixel Accent Banner (Olive/Lime or active Material You primary accent)
         val bannerBg = MonetColorEngine.bannerContainerColor(scheme, isDark)
         val bannerFg = MonetColorEngine.onBannerContainerColor(scheme, isDark)
         Surface(
@@ -385,11 +467,7 @@ private fun PixelSettingsMainScreen(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (!isDefaultHome) {
-                            "Сделайте HerLauncher главным экраном"
-                        } else {
-                            "Обои, цвета и стеклянная панель"
-                        },
+                        text = if (!isDefaultHome) "Выбрать главным экраном" else "Обои, жидкое стекло и значки",
                         style = MaterialTheme.typography.bodyMedium,
                         color = bannerFg.copy(alpha = 0.86f)
                     )
@@ -399,7 +477,6 @@ private fun PixelSettingsMainScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Pixel Pill Search Settings Bar
         Surface(
             shape = CircleShape,
             color = scheme.surfaceContainerHigh,
@@ -440,16 +517,15 @@ private fun PixelSettingsMainScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
-        // Clean Pixel Settings Items
         filtered.forEach { entry ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
                     .clickable(onClick = entry.onClick)
-                    .padding(horizontal = 8.dp, vertical = 16.dp),
+                    .padding(horizontal = 8.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(18.dp)
             ) {
@@ -457,13 +533,13 @@ private fun PixelSettingsMainScreen(
                     imageVector = entry.icon,
                     contentDescription = null,
                     tint = scheme.onSurfaceVariant,
-                    modifier = Modifier.size(25.dp)
+                    modifier = Modifier.size(24.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = entry.title,
                         style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 19.sp,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Normal
                         ),
                         color = scheme.onSurface
@@ -483,6 +559,128 @@ private fun PixelSettingsMainScreen(
 }
 
 @Composable
+private fun AnimationsSubscreen(
+    settings: LauncherSettings,
+    onBack: () -> Unit,
+    onSetStyle: (AppAnimationStyle) -> Unit,
+    onSetSpeed: (Float) -> Unit,
+    onSetWallpaperZoom: (Boolean) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val demoAnim = remember { Animatable(1f) }
+
+    fun triggerDemo() {
+        scope.launch {
+            val peak = when (settings.appAnimationStyle) {
+                AppAnimationStyle.PIXEL_SPRING -> 1.09f
+                AppAnimationStyle.FLUID_ZOOM -> 1.15f
+                AppAnimationStyle.SNAPPY -> 1.04f
+                AppAnimationStyle.OFF -> 1.0f
+            }
+            if (peak == 1f) return@launch
+            val stiff = Spring.StiffnessMediumLow * settings.animationSpeed
+            demoAnim.snapTo(0.88f)
+            demoAnim.animateTo(peak, spring(dampingRatio = 0.72f, stiffness = stiff * 1.4f))
+            demoAnim.animateTo(1.0f, spring(dampingRatio = 0.68f, stiffness = stiff))
+        }
+    }
+
+    SubscreenScaffold(title = "Анимации", onBack = onBack) {
+        // Interactive interruptible 120Hz sandbox
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = scheme.surfaceContainerLow,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp)
+                .clip(RoundedCornerShape(26.dp))
+                .clickable { triggerDemo() }
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.graphicsLayer {
+                        val s = demoAnim.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                ) {
+                    listOf(scheme.primary, scheme.secondary, scheme.tertiary, scheme.primaryContainer).forEach { col ->
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(col)
+                                .clickable { triggerDemo() }
+                        )
+                    }
+                }
+                Text(
+                    text = "Нажмите на значки для проверки",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 10.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = scheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(10.dp)) {
+                AppAnimationStyle.entries.forEach { style ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                onSetStyle(style)
+                                triggerDemo()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(style.title, style = MaterialTheme.typography.titleMedium)
+                            Text(style.subtitle, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                        }
+                        if (settings.appAnimationStyle == style) {
+                            Icon(Icons.Outlined.Check, contentDescription = null, tint = scheme.primary)
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = "Скорость (${String.format("%.1f", settings.animationSpeed)}×)",
+            style = MaterialTheme.typography.titleMedium
+        )
+        Slider(
+            value = settings.animationSpeed,
+            onValueChange = onSetSpeed,
+            valueRange = 0.5f..1.6f
+        )
+
+        SettingsSwitchRow(
+            title = "Зум обоев при запуске",
+            subtitle = "Плавный эффект глубины фона при переходе",
+            checked = settings.wallpaperZoomOnLaunch,
+            onCheckedChange = onSetWallpaperZoom
+        )
+    }
+}
+
+@Composable
 private fun HomeAndGesturesSubscreen(
     settings: LauncherSettings,
     onBack: () -> Unit,
@@ -491,22 +689,30 @@ private fun HomeAndGesturesSubscreen(
     onSetWeatherCity: (String) -> Unit,
     onSetShowSearchInDock: (Boolean) -> Unit,
     onSetShowHomeLabels: (Boolean) -> Unit,
-    onSetSwipeDownNotifications: (Boolean) -> Unit,
+    onSetSwipeDownAction: (SwipeDownAction) -> Unit,
+    onSetDoubleTapToLock: (Boolean) -> Unit,
+    onSetDimWallpaperInDark: (Boolean) -> Unit,
+    onSetHideStatusBar: (Boolean) -> Unit,
     onOpenWidgetsSheet: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
     var cityDraft by remember(settings.weatherCity) { mutableStateOf(settings.weatherCity) }
+    val lockServiceEnabled = remember(settings.doubleTapToLock) {
+        HerLockAccessibilityService.isEnabled(context)
+    }
 
     SubscreenScaffold(title = "Главный экран и жесты", onBack = onBack) {
         SettingsSwitchRow(
-            title = "Виджет «Самое главное»",
-            subtitle = "Дата, будильники, статус зарядки и погода вверху экрана",
+            title = "Самое главное",
+            subtitle = "Дата, будильники, зарядка и погода",
             checked = settings.showAtAGlance,
             onCheckedChange = onSetShowAtAGlance
         )
         if (settings.showAtAGlance) {
             SettingsSwitchRow(
-                title = "Погода в «Самое главное»",
-                subtitle = "Показывать температуру выбранного города",
+                title = "Погода",
+                subtitle = "Температура в выбранном городе",
                 checked = settings.showWeatherInAtAGlance,
                 onCheckedChange = onSetShowWeather
             )
@@ -521,7 +727,7 @@ private fun HomeAndGesturesSubscreen(
                     OutlinedTextField(
                         value = cityDraft,
                         onValueChange = { cityDraft = it },
-                        label = { Text("Город (например, Москва)") },
+                        label = { Text("Город") },
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.weight(1f)
@@ -534,31 +740,138 @@ private fun HomeAndGesturesSubscreen(
             }
         }
         SettingsSwitchRow(
-            title = "Панель поиска в доке",
-            subtitle = "Капсула поиска в нижней стеклянной панели",
+            title = "Поиск в доке",
+            subtitle = "Строка поиска в нижней панели",
             checked = settings.showSearchInDock,
             onCheckedChange = onSetShowSearchInDock
         )
         SettingsSwitchRow(
-            title = "Названия значков на экране",
-            subtitle = "Отображать подписи под приложениями и папками",
+            title = "Подписи на экране",
+            subtitle = "Названия под значками и папками",
             checked = settings.showHomeLabels,
             onCheckedChange = onSetShowHomeLabels
         )
         SettingsSwitchRow(
-            title = "Свайп вниз для уведомлений",
-            subtitle = "Раскрывать системную шторку свайпом вниз по экрану",
-            checked = settings.swipeDownForNotifications,
-            onCheckedChange = onSetSwipeDownNotifications
+            title = "Затемнять обои в тёмной теме",
+            subtitle = "Повышает читаемость значков ночью",
+            checked = settings.dimWallpaperInDark,
+            onCheckedChange = onSetDimWallpaperInDark
+        )
+        SettingsSwitchRow(
+            title = "Скрыть строку состояния",
+            subtitle = "Полноэкранный рабочий стол",
+            checked = settings.hideStatusBar,
+            onCheckedChange = onSetHideStatusBar
         )
 
         Spacer(modifier = Modifier.height(10.dp))
+        Text("Свайп вниз", style = MaterialTheme.typography.titleMedium, color = scheme.primary)
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SwipeDownAction.entries.forEach { action ->
+                FilterChip(
+                    selected = settings.swipeDownAction == action,
+                    onClick = { onSetSwipeDownAction(action) },
+                    label = { Text(action.title) },
+                    shape = CircleShape
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        SettingsSwitchRow(
+            title = "Двойное касание — блокировка",
+            subtitle = if (lockServiceEnabled) "Служба активна" else "Требуется включить в Спец. возможностях",
+            checked = settings.doubleTapToLock,
+            onCheckedChange = { enabled ->
+                onSetDoubleTapToLock(enabled)
+                if (enabled && !HerLockAccessibilityService.isEnabled(context)) {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                }
+            }
+        )
+        if (settings.doubleTapToLock && !lockServiceEnabled) {
+            OutlinedButton(
+                onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                },
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Открыть Специальные возможности")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
         OutlinedButton(
             onClick = onOpenWidgetsSheet,
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Добавить виджет Material You на экран")
+            Text("Добавить виджет")
+        }
+    }
+}
+
+@Composable
+private fun NotificationsSubscreen(
+    settings: LauncherSettings,
+    onBack: () -> Unit,
+    onSetShowDots: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val granted = remember(settings.showNotificationDots) {
+        HerNotificationListenerService.isEnabled(context)
+    }
+
+    SubscreenScaffold(title = "Уведомления", onBack = onBack) {
+        SettingsSwitchRow(
+            title = "Точки уведомлений",
+            subtitle = "Индикатор на значках и превью при удержании",
+            checked = settings.showNotificationDots,
+            onCheckedChange = onSetShowDots
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = if (granted) scheme.primaryContainer.copy(alpha = 0.55f) else scheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = if (granted) "Доступ к уведомлениям разрешён" else "Нужен доступ к уведомлениям",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                if (!granted) {
+                    Button(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Выдать разрешение")
+                    }
+                }
+            }
         }
     }
 }
@@ -582,7 +895,7 @@ private fun IconPacksSubscreen(
             Column(modifier = Modifier.padding(8.dp)) {
                 PackRow(
                     title = "Системные значки",
-                    subtitle = "Встроенное оформление Material You",
+                    subtitle = "Material You",
                     selected = settings.activeIconPackPackage == null,
                     onClick = { onSelectPack(null) }
                 )
@@ -614,7 +927,7 @@ private fun IconPacksSubscreen(
                 Text("Обновить")
             }
             Button(onClick = onOpenWallpaperStyle, shape = RoundedCornerShape(18.dp)) {
-                Text("Форма и тема иконок")
+                Text("Форма значков")
             }
         }
     }
@@ -662,6 +975,7 @@ private fun DrawerAndHiddenSubscreen(
     onBack: () -> Unit,
     onSetShowSuggestedApps: (Boolean) -> Unit,
     onSetShowDrawerLabels: (Boolean) -> Unit,
+    onSetDrawerColumns: (Int) -> Unit,
     onToggleHiddenApp: (String) -> Unit
 ) {
     val hiddenApps = remember(allApps, settings.hiddenAppKeys) {
@@ -670,21 +984,35 @@ private fun DrawerAndHiddenSubscreen(
 
     SubscreenScaffold(title = "Меню приложений", onBack = onBack) {
         SettingsSwitchRow(
-            title = "Рекомендуемые приложения",
-            subtitle = "Верхний ряд с часто запускаемыми программами",
+            title = "Рекомендуемые",
+            subtitle = "Верхний ряд часто открываемых",
             checked = settings.showSuggestedAppsInDrawer,
             onCheckedChange = onSetShowSuggestedApps
         )
         SettingsSwitchRow(
-            title = "Подписи в меню приложений",
-            subtitle = "Показывать названия под иконками",
+            title = "Подписи",
+            subtitle = "Названия под значками",
             checked = settings.showDrawerLabels,
             onCheckedChange = onSetShowDrawerLabels
         )
 
+        Spacer(modifier = Modifier.height(8.dp))
+        Text("Колонки", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(4, 5).forEach { cols ->
+                FilterChip(
+                    selected = settings.drawerColumns == cols,
+                    onClick = { onSetDrawerColumns(cols) },
+                    label = { Text("$cols в ряд") },
+                    shape = CircleShape
+                )
+            }
+        }
+
         Spacer(modifier = Modifier.height(14.dp))
         Text(
-            text = "Скрытые приложения (${hiddenApps.size})",
+            text = "Скрытые (${hiddenApps.size})",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.primary
         )
@@ -720,6 +1048,7 @@ private fun DrawerAndHiddenSubscreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BackupSubscreen(
     onBack: () -> Unit,
@@ -728,39 +1057,40 @@ private fun BackupSubscreen(
     onResetLayout: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val scheme = MaterialTheme.colorScheme
     var statusMsg by remember { mutableStateOf<String?>(null) }
-    var showImportDialog by remember { mutableStateOf(false) }
-    var showResetConfirm by remember { mutableStateOf(false) }
+    var showImportSheet by remember { mutableStateOf(false) }
+    var showResetSheet by remember { mutableStateOf(false) }
 
-    SubscreenScaffold(title = "Резервная копия и сброс", onBack = onBack) {
+    SubscreenScaffold(title = "Резервная копия", onBack = onBack) {
         Button(
             onClick = {
                 val json = onExportBackup()
                 clipboard.setText(AnnotatedString(json))
-                statusMsg = "JSON раскладки скопирован в буфер обмена"
+                statusMsg = "Скопировано в буфер обмена"
             },
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Скопировать раскладку (JSON)")
+            Text("Экспорт в буфер (JSON)")
         }
 
         Spacer(modifier = Modifier.height(10.dp))
         OutlinedButton(
-            onClick = { showImportDialog = true },
+            onClick = { showImportSheet = true },
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Импортировать раскладку из JSON")
+            Text("Импорт из JSON")
         }
 
         Spacer(modifier = Modifier.height(10.dp))
         OutlinedButton(
-            onClick = { showResetConfirm = true },
+            onClick = { showResetSheet = true },
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Сбросить рабочий стол по умолчанию", color = MaterialTheme.colorScheme.error)
+            Text("Сбросить рабочий стол", color = scheme.error)
         }
 
         statusMsg?.let { msg ->
@@ -768,55 +1098,224 @@ private fun BackupSubscreen(
             Text(
                 text = msg,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary
+                color = scheme.primary
             )
         }
     }
 
-    if (showImportDialog) {
+    if (showImportSheet) {
         var jsonDraft by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showImportDialog = false },
-            title = { Text("Импорт JSON") },
-            text = {
+        ModalBottomSheet(
+            onDismissRequest = { showImportSheet = false },
+            containerColor = scheme.surfaceContainerLow,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Импорт JSON", style = MaterialTheme.typography.titleLarge)
                 OutlinedTextField(
                     value = jsonDraft,
                     onValueChange = { jsonDraft = it },
-                    label = { Text("Вставьте JSON") },
+                    label = { Text("JSON раскладки") },
                     maxLines = 6,
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onImportBackup(jsonDraft) { ok ->
-                        statusMsg = if (ok) "Раскладка успешно восстановлена" else "Некорректный формат JSON"
-                    }
-                    showImportDialog = false
-                }) { Text("Применить") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showImportDialog = false }) { Text("Отмена") }
+                Button(
+                    onClick = {
+                        onImportBackup(jsonDraft) { ok ->
+                            statusMsg = if (ok) "Раскладка восстановлена" else "Неверный JSON"
+                        }
+                        showImportSheet = false
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Применить")
+                }
             }
-        )
+        }
     }
 
-    if (showResetConfirm) {
-        AlertDialog(
-            onDismissRequest = { showResetConfirm = false },
-            title = { Text("Сбросить рабочий стол?") },
-            text = { Text("Все папки и расположение иконок вернутся к стартовому виду Pixel.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    onResetLayout()
-                    showResetConfirm = false
-                    statusMsg = "Рабочий стол сброшен"
-                }) { Text("Сбросить", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetConfirm = false }) { Text("Отмена") }
+    if (showResetSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showResetSheet = false },
+            containerColor = scheme.surfaceContainerLow,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Сбросить рабочий стол?", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Папки и расположение значков вернутся к исходному виду.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = {
+                        onResetLayout()
+                        showResetSheet = false
+                        statusMsg = "Сетка сброшена"
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Сбросить")
+                }
             }
-        )
+        }
+    }
+}
+
+@Composable
+private fun AboutAndUpdatesSubscreen(
+    appVersionName: String,
+    updateState: UpdateCheckUiState,
+    onBack: () -> Unit,
+    onCheckUpdate: () -> Unit
+) {
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+
+    fun openUrl(url: String) {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    SubscreenScaffold(title = "О приложении", onBack = onBack) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = scheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("HerLauncher", style = MaterialTheme.typography.titleLarge)
+                Text("Версия $appVersionName", style = MaterialTheme.typography.bodyMedium, color = scheme.primary)
+                Text("com.herlauncher.app · @dlz10", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = scheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Обновления HerStore", style = MaterialTheme.typography.titleMedium)
+
+                when (updateState) {
+                    UpdateCheckUiState.Idle -> {
+                        Button(
+                            onClick = onCheckUpdate,
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Outlined.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Проверить обновления")
+                        }
+                    }
+                    UpdateCheckUiState.Checking -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Text("Проверка...", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    is UpdateCheckUiState.Ready -> {
+                        val info = updateState.info
+                        if (info.isUpdateAvailable) {
+                            Text(
+                                "Доступна версия ${info.latestVersion} (${info.sizeMb})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = scheme.primary
+                            )
+                            if (info.notes.isNotBlank()) {
+                                Text(info.notes, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                            }
+                            Button(
+                                onClick = { openUrl(info.storeUrl) },
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Открыть в HerStore")
+                            }
+                        } else {
+                            Text(
+                                "Установлена актуальная версия ($appVersionName)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.primary
+                            )
+                            OutlinedButton(
+                                onClick = onCheckUpdate,
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Проверить снова")
+                            }
+                        }
+                    }
+                    is UpdateCheckUiState.Error -> {
+                        Text(updateState.message, style = MaterialTheme.typography.bodyMedium, color = scheme.error)
+                        OutlinedButton(
+                            onClick = onCheckUpdate,
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Повторить")
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedButton(
+                onClick = { openUrl("https://herstore.pages.dev/#app=herlauncher") },
+                shape = CircleShape,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("HerStore")
+            }
+            OutlinedButton(
+                onClick = { openUrl("https://github.com/10dlz/HerLauncher") },
+                shape = CircleShape,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("GitHub")
+            }
+        }
     }
 }
 
@@ -861,6 +1360,7 @@ private fun SubscreenScaffold(
                 .padding(horizontal = 20.dp, vertical = 8.dp)
         ) {
             content()
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }

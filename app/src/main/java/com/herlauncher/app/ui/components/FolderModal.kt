@@ -2,14 +2,9 @@ package com.herlauncher.app.ui.components
 
 import android.graphics.Rect
 import android.view.View
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,12 +26,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.outlined.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,13 +61,16 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.herlauncher.app.icons.IconEngine
 import com.herlauncher.app.icons.IconShapeHelper
 import com.herlauncher.app.model.AppInfo
+import com.herlauncher.app.model.FolderPreviewStyle
 import com.herlauncher.app.model.HomeItem
 import com.herlauncher.app.model.LauncherSettings
+import com.herlauncher.app.service.AppNotificationBadge
 
 @Composable
 fun FolderIconTile(
@@ -79,8 +80,10 @@ fun FolderIconTile(
     settings: LauncherSettings,
     isDark: Boolean,
     showLabel: Boolean,
+    tileSize: Dp = 54.dp,
     isHiddenForDrag: Boolean = false,
     isDropTarget: Boolean = false,
+    hasNotificationDot: Boolean = false,
     onOpen: () -> Unit,
     onDragStart: (Offset) -> Unit,
     onDrag: (Offset) -> Unit,
@@ -98,22 +101,19 @@ fun FolderIconTile(
             pressed -> 0.88f
             else -> 1f
         },
-        animationSpec = spring(dampingRatio = 0.54f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium),
         label = "folder_scale"
     )
-    val shape = remember(settings.iconShape) { IconShapeHelper.toComposeShape(settings.iconShape) }
-    val folderApps = remember(folder.appKeys, appMap) {
+    val iconShape = remember(settings.iconShape) { IconShapeHelper.toComposeShape(settings.iconShape) }
+    val scaledSize = tileSize * settings.iconScale
+    val previewApps = remember(folder.appKeys, appMap) {
         folder.appKeys.mapNotNull { appMap[it] }.take(4)
     }
     val tileWindowTopLeft = remember { arrayOf(Offset.Zero) }
 
     Column(
         modifier = modifier
-            .graphicsLayer {
-                alpha = if (isHiddenForDrag) 0f else 1f
-                scaleX = scale
-                scaleY = scale
-            }
+            .graphicsLayer { alpha = if (isHiddenForDrag) 0f else 1f }
             .onGloballyPositioned { tileWindowTopLeft[0] = it.boundsInWindow().topLeft }
             .clickable(
                 interactionSource = interactionSource,
@@ -138,52 +138,101 @@ fun FolderIconTile(
         verticalArrangement = Arrangement.Center
     ) {
         Box(
-            modifier = Modifier
-                .size(54.dp * settings.iconScale)
-                .clip(shape)
-                .background(
-                    if (isDropTarget) scheme.primaryContainer.copy(alpha = 0.9f)
-                    else scheme.surfaceContainerHigh.copy(alpha = 0.78f)
-                )
-                .border(
-                    width = if (isDropTarget) 2.dp else 1.dp,
-                    color = if (isDropTarget) scheme.primary else scheme.outlineVariant.copy(alpha = 0.35f),
-                    shape = shape
-                )
-                .padding(7.dp),
+            modifier = Modifier.size(scaledSize),
             contentAlignment = Alignment.Center
         ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .clip(iconShape)
+                    .background(
+                        if (isDropTarget) scheme.primaryContainer.copy(alpha = 0.94f)
+                        else scheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.78f else 0.88f)
+                    )
+                    .border(
+                        width = if (isDropTarget) 2.dp else 1.dp,
+                        color = if (isDropTarget) scheme.primary else Color.White.copy(alpha = if (isDark) 0.16f else 0.45f),
+                        shape = iconShape
+                    )
+                    .padding(if (settings.folderPreviewStyle == FolderPreviewStyle.COVER) 5.dp else 6.dp),
+                contentAlignment = Alignment.Center
             ) {
-                for (r in 0..1) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        for (c in 0..1) {
-                            val app = folderApps.getOrNull(r * 2 + c)
-                            if (app != null) {
-                                MiniFolderIcon(
-                                    app = app,
+                if (settings.folderPreviewStyle == FolderPreviewStyle.COVER && previewApps.isNotEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        MiniFolderAppIcon(
+                            app = previewApps.first(),
+                            iconEngine = iconEngine,
+                            settings = settings,
+                            isDark = isDark,
+                            size = scaledSize * 0.56f,
+                            modifier = Modifier.align(Alignment.TopStart)
+                        )
+                        Row(
+                            modifier = Modifier.align(Alignment.BottomEnd),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            previewApps.drop(1).take(2).forEach { miniApp ->
+                                MiniFolderAppIcon(
+                                    app = miniApp,
                                     iconEngine = iconEngine,
                                     settings = settings,
-                                    isDark = isDark
+                                    isDark = isDark,
+                                    size = scaledSize * 0.28f
                                 )
-                            } else {
-                                Spacer(modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        for (r in 0..1) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                for (c in 0..1) {
+                                    val app = previewApps.getOrNull(r * 2 + c)
+                                    MiniFolderAppIcon(
+                                        app = app,
+                                        iconEngine = iconEngine,
+                                        settings = settings,
+                                        isDark = isDark,
+                                        size = (scaledSize - 18.dp) / 2f
+                                    )
+                                }
                             }
                         }
                     }
                 }
+            }
+
+            if (hasNotificationDot && settings.showNotificationDots) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(1.dp)
+                        .size(11.dp)
+                        .clip(CircleShape)
+                        .background(scheme.primary)
+                        .border(1.5.dp, scheme.surface, CircleShape)
+                )
             }
         }
 
         if (showLabel) {
             Spacer(modifier = Modifier.height(5.dp))
             Text(
-                text = folder.title,
+                text = folder.title.ifBlank { "Папка" },
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontSize = 11.5.sp,
-                    shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 1.5f), 4f)
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.55f),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = 4f
+                    )
                 ),
                 color = Color.White,
                 maxLines = 1,
@@ -196,13 +245,22 @@ fun FolderIconTile(
 }
 
 @Composable
-private fun MiniFolderIcon(
-    app: AppInfo,
+private fun MiniFolderAppIcon(
+    app: AppInfo?,
     iconEngine: IconEngine,
     settings: LauncherSettings,
-    isDark: Boolean
+    isDark: Boolean,
+    size: Dp,
+    modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
+    val iconShape = remember(settings.iconShape) { IconShapeHelper.toComposeShape(settings.iconShape) }
+
+    if (app == null) {
+        Box(modifier = modifier.size(size))
+        return
+    }
+
     val customUri = settings.customIconUriByKey[app.key]
     val cacheKey = iconEngine.buildCacheKey(
         appKey = app.key,
@@ -212,8 +270,9 @@ private fun MiniFolderIcon(
         customIconUri = customUri,
         colorScheme = scheme,
         isDark = isDark,
-        sizePx = 64
+        sizePx = 96
     )
+
     var bmp by remember(cacheKey) { mutableStateOf(iconEngine.getCachedIcon(cacheKey)) }
     LaunchedEffect(cacheKey) {
         if (bmp == null) {
@@ -225,16 +284,17 @@ private fun MiniFolderIcon(
                 customIconUri = customUri,
                 colorScheme = scheme,
                 isDark = isDark,
-                sizePx = 64
+                sizePx = 96
             )
         }
     }
 
-    val shape = remember(settings.iconShape) { IconShapeHelper.toComposeShape(settings.iconShape) }
     Box(
-        modifier = Modifier
-            .size(17.dp)
-            .clip(shape)
+        modifier = modifier
+            .size(size)
+            .clip(iconShape)
+            .background(scheme.primaryContainer.copy(alpha = 0.4f)),
+        contentAlignment = Alignment.Center
     ) {
         bmp?.let {
             Image(bitmap = it, contentDescription = null, modifier = Modifier.fillMaxSize())
@@ -247,12 +307,15 @@ fun FolderModalOverlay(
     folder: HomeItem.FolderItem?,
     hiddenDuringDrag: Boolean,
     appMap: Map<String, AppInfo>,
+    notificationBadges: Map<String, AppNotificationBadge>,
     iconEngine: IconEngine,
     settings: LauncherSettings,
     isDark: Boolean,
     getDisplayLabel: (AppInfo) -> String,
+    onCardBoundsChanged: (androidx.compose.ui.geometry.Rect?) -> Unit,
     onDismiss: () -> Unit,
     onRename: (String) -> Unit,
+    onReorderApp: (Int, Int) -> Unit,
     onLaunchApp: (AppInfo, View, Rect?) -> Unit,
     onDragAppStart: (AppInfo, Offset) -> Unit,
     onDragApp: (Offset) -> Unit,
@@ -260,11 +323,11 @@ fun FolderModalOverlay(
     onDragAppCancel: () -> Unit,
     onRequestAddApp: () -> Unit
 ) {
-    // Keep subtree mounted invisibly during drag-out so pointerInput stays alive until drop
     if (folder == null) return
 
     val scheme = MaterialTheme.colorScheme
     var titleDraft by remember(folder.id, folder.title) { mutableStateOf(folder.title) }
+    var reorderMode by remember(folder.id) { mutableStateOf(false) }
     val appsInFolder = remember(folder.appKeys, appMap) {
         folder.appKeys.mapNotNull { appMap[it] }
     }
@@ -285,12 +348,12 @@ fun FolderModalOverlay(
                     translationY = size.height * 2f
                 } else {
                     alpha = openProgress
-                    val s = 0.82f + 0.18f * openProgress
+                    val s = 0.84f + 0.16f * openProgress
                     scaleX = s
                     scaleY = s
                 }
             }
-            .background(Color.Black.copy(alpha = 0.42f))
+            .background(Color.Black.copy(alpha = 0.44f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -307,6 +370,7 @@ fun FolderModalOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp)
+                .onGloballyPositioned { onCardBoundsChanged(it.boundsInWindow()) }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -335,6 +399,22 @@ fun FolderModalOverlay(
                         cursorBrush = SolidColor(scheme.primary),
                         modifier = Modifier.weight(1f)
                     )
+                    if (appsInFolder.size > 1) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (reorderMode) scheme.primaryContainer else scheme.surfaceContainer,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { reorderMode = !reorderMode }
+                        ) {
+                            Text(
+                                text = if (reorderMode) "Готово" else "Порядок",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (reorderMode) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
                     IconButton(onClick = onRequestAddApp) {
                         Icon(
                             imageVector = Icons.Outlined.Add,
@@ -360,29 +440,66 @@ fun FolderModalOverlay(
                     columns = GridCells.Fixed(3),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 320.dp),
+                        .heightIn(max = 340.dp),
                     contentPadding = PaddingValues(4.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(appsInFolder, key = { it.key }) { app ->
-                        AppIconTile(
-                            app = app,
-                            displayLabel = getDisplayLabel(app),
-                            iconEngine = iconEngine,
-                            settings = settings,
-                            isDark = isDark,
-                            showLabel = true,
-                            onWallpaperSurface = false,
-                            onLaunch = { view, rect ->
-                                onDismiss()
-                                onLaunchApp(app, view, rect)
-                            },
-                            onDragStart = { rootOffset -> onDragAppStart(app, rootOffset) },
-                            onDrag = onDragApp,
-                            onDragEnd = onDragAppEnd,
-                            onDragCancel = onDragAppCancel
-                        )
+                    itemsIndexed(appsInFolder, key = { _, app -> app.key }) { index, app ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.animateItem()
+                        ) {
+                            AppIconTile(
+                                app = app,
+                                displayLabel = getDisplayLabel(app),
+                                iconEngine = iconEngine,
+                                settings = settings,
+                                isDark = isDark,
+                                showLabel = true,
+                                onWallpaperSurface = false,
+                                hasNotificationDot = notificationBadges.containsKey(app.packageName),
+                                onLaunch = { view, rect ->
+                                    if (!reorderMode) {
+                                        onDismiss()
+                                        onLaunchApp(app, view, rect)
+                                    }
+                                },
+                                onDragStart = { rootOffset -> onDragAppStart(app, rootOffset) },
+                                onDrag = onDragApp,
+                                onDragEnd = onDragAppEnd,
+                                onDragCancel = onDragAppCancel
+                            )
+                            if (reorderMode) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(
+                                        onClick = { if (index > 0) onReorderApp(index, index - 1) },
+                                        enabled = index > 0,
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.KeyboardArrowLeft,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { if (index < appsInFolder.lastIndex) onReorderApp(index, index + 1) },
+                                        enabled = index < appsInFolder.lastIndex,
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

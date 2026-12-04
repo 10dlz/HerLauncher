@@ -10,9 +10,12 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.herlauncher.app.model.AppAnimationStyle
 import com.herlauncher.app.model.AppInfo
 import com.herlauncher.app.model.BuiltInWidgetType
+import com.herlauncher.app.model.FolderPreviewStyle
 import com.herlauncher.app.model.GlassDockSettings
+import com.herlauncher.app.model.GlassStyle
 import com.herlauncher.app.model.HomeItem
 import com.herlauncher.app.model.IconShape
 import com.herlauncher.app.model.IconThemeMode
@@ -21,6 +24,7 @@ import com.herlauncher.app.model.LauncherSettings
 import com.herlauncher.app.model.MonetPresets
 import com.herlauncher.app.model.PaletteSource
 import com.herlauncher.app.model.PaletteStyle
+import com.herlauncher.app.model.SwipeDownAction
 import com.herlauncher.app.model.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -49,6 +53,7 @@ class LayoutStore(private val context: Context) {
         val ACTIVE_ICON_PACK = stringPreferencesKey("active_icon_pack")
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val GRID_ROWS = intPreferencesKey("grid_rows")
+        val DRAWER_COLUMNS = intPreferencesKey("drawer_columns")
         val SHOW_HOME_LABELS = booleanPreferencesKey("show_home_labels")
         val SHOW_DRAWER_LABELS = booleanPreferencesKey("show_drawer_labels")
         val SHOW_AT_A_GLANCE = booleanPreferencesKey("show_at_a_glance")
@@ -57,12 +62,23 @@ class LayoutStore(private val context: Context) {
         val SHOW_SEARCH_IN_DOCK = booleanPreferencesKey("show_search_in_dock")
         val SHOW_SUGGESTED_DRAWER = booleanPreferencesKey("show_suggested_drawer")
         val SWIPE_DOWN_NOTIFS = booleanPreferencesKey("swipe_down_notifs")
+        val SWIPE_DOWN_ACTION = stringPreferencesKey("swipe_down_action")
+        val DOUBLE_TAP_LOCK = booleanPreferencesKey("double_tap_lock")
+        val SHOW_NOTIF_DOTS = booleanPreferencesKey("show_notif_dots")
+        val FOLDER_PREVIEW_STYLE = stringPreferencesKey("folder_preview_style")
+        val APP_ANIM_STYLE = stringPreferencesKey("app_anim_style")
+        val ANIM_SPEED = floatPreferencesKey("anim_speed")
+        val WALLPAPER_ZOOM_LAUNCH = booleanPreferencesKey("wallpaper_zoom_launch")
+        val DIM_WALLPAPER_DARK = booleanPreferencesKey("dim_wallpaper_dark")
+        val HIDE_STATUS_BAR = booleanPreferencesKey("hide_status_bar")
         val GLASS_ENABLED = booleanPreferencesKey("glass_enabled")
+        val GLASS_STYLE = stringPreferencesKey("glass_style")
         val GLASS_OPACITY = floatPreferencesKey("glass_opacity")
         val GLASS_BLUR = floatPreferencesKey("glass_blur")
         val GLASS_CORNER = floatPreferencesKey("glass_corner")
         val GLASS_BORDER_GLOW = booleanPreferencesKey("glass_border_glow")
         val GLASS_TINT = floatPreferencesKey("glass_tint")
+        val GLASS_REFRACTION = floatPreferencesKey("glass_refraction")
         val HIDDEN_APPS = stringSetPreferencesKey("hidden_apps")
         val CUSTOM_LABELS_JSON = stringPreferencesKey("custom_labels_json")
         val CUSTOM_ICONS_JSON = stringPreferencesKey("custom_icons_json")
@@ -74,8 +90,12 @@ class LayoutStore(private val context: Context) {
     private val _layout = MutableStateFlow<LauncherLayout?>(null)
     val layout: StateFlow<LauncherLayout?> = _layout.asStateFlow()
 
-    val settingsFlow: Flow<LauncherSettings> = context.dataStore.data.map { prefs ->
-        LauncherSettings(
+    private fun decodeSettings(prefs: Preferences): LauncherSettings {
+        val swipeAction = prefs[Keys.SWIPE_DOWN_ACTION]
+            ?.let { runCatching { SwipeDownAction.valueOf(it) }.getOrNull() }
+            ?: if (prefs[Keys.SWIPE_DOWN_NOTIFS] ?: true) SwipeDownAction.NOTIFICATIONS else SwipeDownAction.NONE
+
+        return LauncherSettings(
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM,
             paletteSource = prefs[Keys.PALETTE_SOURCE]?.let { runCatching { PaletteSource.valueOf(it) }.getOrNull() }
@@ -91,6 +111,7 @@ class LayoutStore(private val context: Context) {
             activeIconPackPackage = prefs[Keys.ACTIVE_ICON_PACK]?.takeIf { it.isNotBlank() },
             gridColumns = prefs[Keys.GRID_COLUMNS] ?: 4,
             gridRows = prefs[Keys.GRID_ROWS] ?: 5,
+            drawerColumns = prefs[Keys.DRAWER_COLUMNS] ?: 4,
             showHomeLabels = prefs[Keys.SHOW_HOME_LABELS] ?: true,
             showDrawerLabels = prefs[Keys.SHOW_DRAWER_LABELS] ?: true,
             showAtAGlance = prefs[Keys.SHOW_AT_A_GLANCE] ?: true,
@@ -98,14 +119,29 @@ class LayoutStore(private val context: Context) {
             weatherCity = prefs[Keys.WEATHER_CITY] ?: "",
             showSearchInDock = prefs[Keys.SHOW_SEARCH_IN_DOCK] ?: true,
             showSuggestedAppsInDrawer = prefs[Keys.SHOW_SUGGESTED_DRAWER] ?: true,
-            swipeDownForNotifications = prefs[Keys.SWIPE_DOWN_NOTIFS] ?: true,
+            swipeDownAction = swipeAction,
+            doubleTapToLock = prefs[Keys.DOUBLE_TAP_LOCK] ?: false,
+            showNotificationDots = prefs[Keys.SHOW_NOTIF_DOTS] ?: true,
+            folderPreviewStyle = prefs[Keys.FOLDER_PREVIEW_STYLE]
+                ?.let { runCatching { FolderPreviewStyle.valueOf(it) }.getOrNull() }
+                ?: FolderPreviewStyle.GRID_2X2,
+            appAnimationStyle = prefs[Keys.APP_ANIM_STYLE]
+                ?.let { runCatching { AppAnimationStyle.valueOf(it) }.getOrNull() }
+                ?: AppAnimationStyle.PIXEL_SPRING,
+            animationSpeed = prefs[Keys.ANIM_SPEED] ?: 1.0f,
+            wallpaperZoomOnLaunch = prefs[Keys.WALLPAPER_ZOOM_LAUNCH] ?: true,
+            dimWallpaperInDark = prefs[Keys.DIM_WALLPAPER_DARK] ?: true,
+            hideStatusBar = prefs[Keys.HIDE_STATUS_BAR] ?: false,
             glassDock = GlassDockSettings(
                 enabled = prefs[Keys.GLASS_ENABLED] ?: true,
+                style = prefs[Keys.GLASS_STYLE]?.let { runCatching { GlassStyle.valueOf(it) }.getOrNull() }
+                    ?: GlassStyle.LIQUID,
                 opacity = prefs[Keys.GLASS_OPACITY] ?: 0.42f,
                 blurRadiusDp = prefs[Keys.GLASS_BLUR] ?: 22f,
                 cornerRadiusDp = prefs[Keys.GLASS_CORNER] ?: 28f,
                 borderGlow = prefs[Keys.GLASS_BORDER_GLOW] ?: true,
-                tintStrength = prefs[Keys.GLASS_TINT] ?: 0.35f
+                tintStrength = prefs[Keys.GLASS_TINT] ?: 0.35f,
+                refractionStrength = prefs[Keys.GLASS_REFRACTION] ?: 0.72f
             ),
             hiddenAppKeys = prefs[Keys.HIDDEN_APPS] ?: emptySet(),
             customLabels = decodeStringMap(prefs[Keys.CUSTOM_LABELS_JSON]),
@@ -115,46 +151,11 @@ class LayoutStore(private val context: Context) {
         )
     }
 
+    val settingsFlow: Flow<LauncherSettings> = context.dataStore.data.map(::decodeSettings)
+
     suspend fun updateSettings(transform: (LauncherSettings) -> LauncherSettings) {
         context.dataStore.edit { prefs ->
-            val current = LauncherSettings(
-                themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
-                    ?: ThemeMode.SYSTEM,
-                paletteSource = prefs[Keys.PALETTE_SOURCE]?.let { runCatching { PaletteSource.valueOf(it) }.getOrNull() }
-                    ?: PaletteSource.WALLPAPER_SYSTEM,
-                paletteStyle = prefs[Keys.PALETTE_STYLE]?.let { runCatching { PaletteStyle.valueOf(it) }.getOrNull() }
-                    ?: PaletteStyle.TONAL_SPOT,
-                seedColorArgb = prefs[Keys.SEED_COLOR] ?: MonetPresets.list.first().seedArgb,
-                iconShape = prefs[Keys.ICON_SHAPE]?.let { runCatching { IconShape.valueOf(it) }.getOrNull() }
-                    ?: IconShape.CIRCLE,
-                iconThemeMode = prefs[Keys.ICON_THEME_MODE]?.let { runCatching { IconThemeMode.valueOf(it) }.getOrNull() }
-                    ?: IconThemeMode.FORCE_MATERIAL_YOU,
-                iconScale = prefs[Keys.ICON_SCALE] ?: 1.0f,
-                activeIconPackPackage = prefs[Keys.ACTIVE_ICON_PACK]?.takeIf { it.isNotBlank() },
-                gridColumns = prefs[Keys.GRID_COLUMNS] ?: 4,
-                gridRows = prefs[Keys.GRID_ROWS] ?: 5,
-                showHomeLabels = prefs[Keys.SHOW_HOME_LABELS] ?: true,
-                showDrawerLabels = prefs[Keys.SHOW_DRAWER_LABELS] ?: true,
-                showAtAGlance = prefs[Keys.SHOW_AT_A_GLANCE] ?: true,
-                showWeatherInAtAGlance = prefs[Keys.SHOW_WEATHER] ?: true,
-                weatherCity = prefs[Keys.WEATHER_CITY] ?: "",
-                showSearchInDock = prefs[Keys.SHOW_SEARCH_IN_DOCK] ?: true,
-                showSuggestedAppsInDrawer = prefs[Keys.SHOW_SUGGESTED_DRAWER] ?: true,
-                swipeDownForNotifications = prefs[Keys.SWIPE_DOWN_NOTIFS] ?: true,
-                glassDock = GlassDockSettings(
-                    enabled = prefs[Keys.GLASS_ENABLED] ?: true,
-                    opacity = prefs[Keys.GLASS_OPACITY] ?: 0.42f,
-                    blurRadiusDp = prefs[Keys.GLASS_BLUR] ?: 22f,
-                    cornerRadiusDp = prefs[Keys.GLASS_CORNER] ?: 28f,
-                    borderGlow = prefs[Keys.GLASS_BORDER_GLOW] ?: true,
-                    tintStrength = prefs[Keys.GLASS_TINT] ?: 0.35f
-                ),
-                hiddenAppKeys = prefs[Keys.HIDDEN_APPS] ?: emptySet(),
-                customLabels = decodeStringMap(prefs[Keys.CUSTOM_LABELS_JSON]),
-                customIconUriByKey = decodeStringMap(prefs[Keys.CUSTOM_ICONS_JSON]),
-                customWallpaperPath = prefs[Keys.CUSTOM_WALLPAPER_PATH]?.takeIf { it.isNotBlank() },
-                useCustomWallpaperBackground = prefs[Keys.USE_CUSTOM_WALLPAPER_BG] ?: false
-            )
+            val current = decodeSettings(prefs)
             val updated = transform(current)
             prefs[Keys.THEME_MODE] = updated.themeMode.name
             prefs[Keys.PALETTE_SOURCE] = updated.paletteSource.name
@@ -166,6 +167,7 @@ class LayoutStore(private val context: Context) {
             prefs[Keys.ACTIVE_ICON_PACK] = updated.activeIconPackPackage.orEmpty()
             prefs[Keys.GRID_COLUMNS] = updated.gridColumns
             prefs[Keys.GRID_ROWS] = updated.gridRows
+            prefs[Keys.DRAWER_COLUMNS] = updated.drawerColumns
             prefs[Keys.SHOW_HOME_LABELS] = updated.showHomeLabels
             prefs[Keys.SHOW_DRAWER_LABELS] = updated.showDrawerLabels
             prefs[Keys.SHOW_AT_A_GLANCE] = updated.showAtAGlance
@@ -174,12 +176,23 @@ class LayoutStore(private val context: Context) {
             prefs[Keys.SHOW_SEARCH_IN_DOCK] = updated.showSearchInDock
             prefs[Keys.SHOW_SUGGESTED_DRAWER] = updated.showSuggestedAppsInDrawer
             prefs[Keys.SWIPE_DOWN_NOTIFS] = updated.swipeDownForNotifications
+            prefs[Keys.SWIPE_DOWN_ACTION] = updated.swipeDownAction.name
+            prefs[Keys.DOUBLE_TAP_LOCK] = updated.doubleTapToLock
+            prefs[Keys.SHOW_NOTIF_DOTS] = updated.showNotificationDots
+            prefs[Keys.FOLDER_PREVIEW_STYLE] = updated.folderPreviewStyle.name
+            prefs[Keys.APP_ANIM_STYLE] = updated.appAnimationStyle.name
+            prefs[Keys.ANIM_SPEED] = updated.animationSpeed
+            prefs[Keys.WALLPAPER_ZOOM_LAUNCH] = updated.wallpaperZoomOnLaunch
+            prefs[Keys.DIM_WALLPAPER_DARK] = updated.dimWallpaperInDark
+            prefs[Keys.HIDE_STATUS_BAR] = updated.hideStatusBar
             prefs[Keys.GLASS_ENABLED] = updated.glassDock.enabled
+            prefs[Keys.GLASS_STYLE] = updated.glassDock.style.name
             prefs[Keys.GLASS_OPACITY] = updated.glassDock.opacity
             prefs[Keys.GLASS_BLUR] = updated.glassDock.blurRadiusDp
             prefs[Keys.GLASS_CORNER] = updated.glassDock.cornerRadiusDp
             prefs[Keys.GLASS_BORDER_GLOW] = updated.glassDock.borderGlow
             prefs[Keys.GLASS_TINT] = updated.glassDock.tintStrength
+            prefs[Keys.GLASS_REFRACTION] = updated.glassDock.refractionStrength
             prefs[Keys.HIDDEN_APPS] = updated.hiddenAppKeys
             prefs[Keys.CUSTOM_LABELS_JSON] = encodeStringMap(updated.customLabels)
             prefs[Keys.CUSTOM_ICONS_JSON] = encodeStringMap(updated.customIconUriByKey)
@@ -360,6 +373,18 @@ class LayoutStore(private val context: Context) {
         layout.dockKeys.forEach { dockArray.put(it) }
         root.put("dockKeys", dockArray)
 
+        val dockFoldersObj = JSONObject()
+        layout.dockFolders.forEach { (key, folder) ->
+            val fObj = JSONObject()
+            fObj.put("id", folder.id)
+            fObj.put("title", folder.title)
+            val arr = JSONArray()
+            folder.appKeys.forEach { arr.put(it) }
+            fObj.put("appKeys", arr)
+            dockFoldersObj.put(key, fObj)
+        }
+        root.put("dockFolders", dockFoldersObj)
+
         val recentArray = JSONArray()
         layout.recentAppKeys.forEach { recentArray.put(it) }
         root.put("recentAppKeys", recentArray)
@@ -394,6 +419,13 @@ class LayoutStore(private val context: Context) {
                     obj.put("widgetType", item.widgetType.name)
                     obj.put("noteText", item.noteText)
                 }
+                is HomeItem.SystemWidget -> {
+                    obj.put("type", "system_widget")
+                    obj.put("spanX", item.spanX)
+                    obj.put("spanY", item.spanY)
+                    obj.put("appWidgetId", item.appWidgetId)
+                    obj.put("providerClass", item.providerClass)
+                }
             }
             itemsArray.put(obj)
         }
@@ -410,6 +442,26 @@ class LayoutStore(private val context: Context) {
         if (dockArr != null) {
             for (i in 0 until dockArr.length()) {
                 dockArr.optString(i).takeIf { it.isNotBlank() }?.let { dockKeys += it }
+            }
+        }
+
+        val dockFolders = mutableMapOf<String, HomeItem.FolderItem>()
+        val dockFoldersObj = root.optJSONObject("dockFolders")
+        if (dockFoldersObj != null) {
+            dockFoldersObj.keys().forEach { key ->
+                val fObj = dockFoldersObj.optJSONObject(key) ?: return@forEach
+                val id = fObj.optString("id").ifBlank { LauncherLayout.extractDockFolderId(key) }
+                val title = fObj.optString("title", "Папка")
+                val fArr = fObj.optJSONArray("appKeys")
+                val fKeys = mutableListOf<String>()
+                if (fArr != null) {
+                    for (j in 0 until fArr.length()) {
+                        fArr.optString(j).takeIf { it.isNotBlank() }?.let { fKeys += it }
+                    }
+                }
+                if (fKeys.isNotEmpty()) {
+                    dockFolders[key] = HomeItem.FolderItem(id, 0, 0, 0, title, fKeys)
+                }
             }
         }
 
@@ -462,8 +514,17 @@ class LayoutStore(private val context: Context) {
                         }.getOrNull() ?: continue
                         val spanX = obj.optInt("spanX", wType.defaultSpanX)
                         val spanY = obj.optInt("spanY", wType.defaultSpanY)
-                        val note = obj.optString("noteText", "Быстрая заметка...")
+                        val note = obj.optString("noteText", "")
                         items += HomeItem.BuiltInWidget(id, page, row, col, spanX, spanY, wType, note)
+                    }
+                    "system_widget" -> {
+                        val widgetId = obj.optInt("appWidgetId", -1)
+                        if (widgetId > 0) {
+                            val spanX = obj.optInt("spanX", 2).coerceAtLeast(1)
+                            val spanY = obj.optInt("spanY", 2).coerceAtLeast(1)
+                            val prov = obj.optString("providerClass", "")
+                            items += HomeItem.SystemWidget(id, page, row, col, spanX, spanY, widgetId, prov)
+                        }
                     }
                 }
             }
@@ -473,6 +534,7 @@ class LayoutStore(private val context: Context) {
             pageCount = pageCount,
             items = items,
             dockKeys = dockKeys,
+            dockFolders = dockFolders,
             appLaunchCounts = launchCounts,
             recentAppKeys = recentKeys
         )

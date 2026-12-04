@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -68,6 +70,7 @@ fun AppIconTile(
     iconSize: Dp = 54.dp,
     isHiddenForDrag: Boolean = false,
     isFolderMergeTarget: Boolean = false,
+    hasNotificationDot: Boolean = false,
     enableDrag: Boolean = true,
     onLaunch: (android.view.View, Rect?) -> Unit,
     onLongPress: (() -> Unit)? = null,
@@ -252,6 +255,18 @@ fun AppIconTile(
                             .background(colorScheme.primaryContainer.copy(alpha = 0.65f))
                     )
                 }
+            }
+
+            if (hasNotificationDot && settings.showNotificationDots) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(1.dp)
+                        .size(11.dp)
+                        .clip(CircleShape)
+                        .background(colorScheme.primary)
+                        .border(1.5.dp, colorScheme.surface, CircleShape)
+                )
             }
         }
 

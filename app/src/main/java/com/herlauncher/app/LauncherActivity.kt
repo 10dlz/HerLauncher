@@ -1,13 +1,18 @@
 package com.herlauncher.app
 
 import android.app.Activity
+import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import android.speech.RecognizerIntent
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -38,6 +43,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
@@ -49,6 +55,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.herlauncher.app.data.SystemWidgetProviderEntry
+import com.herlauncher.app.model.AppAnimationStyle
 import com.herlauncher.app.model.AppInfo
 import com.herlauncher.app.model.DragSession
 import com.herlauncher.app.model.DragSource
@@ -56,6 +66,8 @@ import com.herlauncher.app.model.DropTarget
 import com.herlauncher.app.model.HomeItem
 import com.herlauncher.app.model.LauncherLayout
 import com.herlauncher.app.model.LauncherSettings
+import com.herlauncher.app.model.SwipeDownAction
+import com.herlauncher.app.service.HerLockAccessibilityService
 import com.herlauncher.app.theme.HerLauncherTheme
 import com.herlauncher.app.ui.components.AddWidgetSheet
 import com.herlauncher.app.ui.components.AppActionSheet
@@ -80,7 +92,9 @@ class LauncherActivity : ComponentActivity() {
     private val viewModel: LauncherViewModel by viewModels()
     private val homeIntentTick = MutableStateFlow(0)
     private val openPreferencesTick = MutableStateFlow(0)
+    private val resumeTick = MutableStateFlow(0)
     private var lastResumeReloadMs = 0L
+    private var hasPausedOnce = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,9 +105,25 @@ class LauncherActivity : ComponentActivity() {
             HerLauncherRoot(
                 viewModel = viewModel,
                 homeIntentTick = homeIntentTick,
-                openPreferencesTick = openPreferencesTick
+                openPreferencesTick = openPreferencesTick,
+                resumeTick = resumeTick
             )
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        viewModel.systemWidgetController.startListening()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.systemWidgetController.stopListening()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        hasPausedOnce = true
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -105,6 +135,9 @@ class LauncherActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshDefaultHomeStatus()
+        if (hasPausedOnce) {
+            resumeTick.value++
+        }
         val now = System.currentTimeMillis()
         if (now - lastResumeReloadMs > 5000L) {
             lastResumeReloadMs = now
@@ -129,17 +162,26 @@ private data class AppContextRequest(
     val folderId: String?
 )
 
+private data class PendingSystemWidget(
+    val appWidgetId: Int,
+    val entry: SystemWidgetProviderEntry
+)
+
 @Composable
 private fun HerLauncherRoot(
     viewModel: LauncherViewModel,
     homeIntentTick: MutableStateFlow<Int>,
-    openPreferencesTick: MutableStateFlow<Int>
+    openPreferencesTick: MutableStateFlow<Int>,
+    resumeTick: MutableStateFlow<Int>
 ) {
     val settings by viewModel.settings.collectAsState()
     val layout by viewModel.layout.collectAsState()
     val allApps by viewModel.allApps.collectAsState()
     val visibleDrawerApps by viewModel.visibleDrawerApps.collectAsState()
     val appMap by viewModel.appMap.collectAsState()
+    val notificationBadges by viewModel.notificationBadges.collectAsState()
+    val installedSystemWidgets by viewModel.installedSystemWidgets.collectAsState()
+    val updateState by viewModel.updateState.collectAsState()
     val wallpaperSeeds by viewModel.wallpaperSeeds.collectAsState()
     val effectiveSeedArgb by viewModel.effectiveSeedArgb.collectAsState()
     val wallpaperBackdrop by viewModel.wallpaperBackdropBitmap.collectAsState()
@@ -150,6 +192,7 @@ private fun HerLauncherRoot(
 
     val homeTrigger by homeIntentTick.collectAsState()
     val prefsTrigger by openPreferencesTick.collectAsState()
+    val resumeTrigger by resumeTick.collectAsState()
 
     val context = LocalContext.current
     val view = LocalView.current
@@ -166,6 +209,12 @@ private fun HerLauncherRoot(
     val drawerAnim = remember { Animatable(0f) }
     var focusSearchOnOpen by remember { mutableStateOf(false) }
 
+    // Interruptible 120Hz GPU-only App Launch & Return Spring Animations (zero recompositions)
+    val homeScaleAnim = remember { Animatable(1f) }
+    val homeAlphaAnim = remember { Animatable(1f) }
+    val wallpaperZoomAnim = remember { Animatable(1f) }
+    var launchPivot by remember { mutableStateOf(TransformOrigin.Center) }
+
     var activeSettingsPage by remember { mutableStateOf<SettingsPage?>(null) }
     var showHomeOptions by remember { mutableStateOf(false) }
     var showAddWidgetSheet by remember { mutableStateOf(false) }
@@ -173,26 +222,214 @@ private fun HerLauncherRoot(
 
     var activeFolderId by remember { mutableStateOf<String?>(null) }
     var addAppToFolderId by remember { mutableStateOf<String?>(null) }
+    var resizingItemId by remember { mutableStateOf<String?>(null) }
 
     var dragSession by remember { mutableStateOf<DragSession?>(null) }
     var rootWindowTopLeft by remember { mutableStateOf(Offset.Zero) }
     var gridBounds by remember { mutableStateOf<Rect?>(null) }
     var dockBounds by remember { mutableStateOf<Rect?>(null) }
+    var folderCardBounds by remember { mutableStateOf<Rect?>(null) }
     var topRemoveBounds by remember { mutableStateOf<Rect?>(null) }
     var topInfoBounds by remember { mutableStateOf<Rect?>(null) }
     var topUninstallBounds by remember { mutableStateOf<Rect?>(null) }
 
     var contextTargetApp by remember { mutableStateOf<AppContextRequest?>(null) }
-    var contextTargetFolder by remember { mutableStateOf<HomeItem.FolderItem?>(null) }
-    var contextTargetWidget by remember { mutableStateOf<HomeItem.BuiltInWidget?>(null) }
+    var contextTargetFolder by remember { mutableStateOf<Pair<HomeItem.FolderItem, Int?>?>(null) }
+    var contextTargetWidget by remember { mutableStateOf<HomeItem?>(null) }
     var customizeTargetApp by remember { mutableStateOf<AppInfo?>(null) }
+    var pendingSystemWidget by remember { mutableStateOf<PendingSystemWidget?>(null) }
 
-    val activeFolder = remember(layout.items, activeFolderId) {
-        layout.items.firstOrNull { it.id == activeFolderId } as? HomeItem.FolderItem
+    val hiddenDrawerApps = remember(allApps, settings.hiddenAppKeys) {
+        allApps.filter { it.key in settings.hiddenAppKeys }
     }
+
+    val activeFolder = remember(layout.items, layout.dockFolders, activeFolderId) {
+        if (activeFolderId == null) null
+        else (layout.items.firstOrNull { it.id == activeFolderId } as? HomeItem.FolderItem)
+            ?: layout.dockFolders[LauncherLayout.dockFolderKey(activeFolderId!!)]
+    }
+
+    // System widget bind & configure launchers
+    val widgetConfigureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val pending = pendingSystemWidget
+        pendingSystemWidget = null
+        if (pending != null) {
+            if (result.resultCode == Activity.RESULT_OK) {
+                viewModel.addSystemWidget(
+                    appWidgetId = pending.appWidgetId,
+                    providerClass = pending.entry.info.provider.flattenToShortString(),
+                    spanX = pending.entry.spanX,
+                    spanY = pending.entry.spanY,
+                    targetPage = currentHomePage
+                )
+            } else {
+                viewModel.systemWidgetController.deleteWidgetId(pending.appWidgetId)
+            }
+        }
+    }
+
+    fun finalizeOrConfigureWidget(appWidgetId: Int, entry: SystemWidgetProviderEntry) {
+        val configureComponent = entry.info.configure
+        if (configureComponent != null) {
+            pendingSystemWidget = PendingSystemWidget(appWidgetId, entry)
+            val cfgIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
+                component = configureComponent
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+            }
+            runCatching { widgetConfigureLauncher.launch(cfgIntent) }.onFailure {
+                pendingSystemWidget = null
+                viewModel.addSystemWidget(
+                    appWidgetId = appWidgetId,
+                    providerClass = entry.info.provider.flattenToShortString(),
+                    spanX = entry.spanX,
+                    spanY = entry.spanY,
+                    targetPage = currentHomePage
+                )
+            }
+        } else {
+            viewModel.addSystemWidget(
+                appWidgetId = appWidgetId,
+                providerClass = entry.info.provider.flattenToShortString(),
+                spanX = entry.spanX,
+                spanY = entry.spanY,
+                targetPage = currentHomePage
+            )
+        }
+    }
+
+    val widgetBindLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val pending = pendingSystemWidget
+        pendingSystemWidget = null
+        if (pending != null) {
+            if (result.resultCode == Activity.RESULT_OK) {
+                finalizeOrConfigureWidget(pending.appWidgetId, pending.entry)
+            } else {
+                viewModel.systemWidgetController.deleteWidgetId(pending.appWidgetId)
+            }
+        }
+    }
+
+    fun requestAddSystemWidget(entry: SystemWidgetProviderEntry) {
+        val id = viewModel.systemWidgetController.allocateWidgetId()
+        if (viewModel.systemWidgetController.bindIfAllowed(id, entry.info)) {
+            finalizeOrConfigureWidget(id, entry)
+        } else {
+            pendingSystemWidget = PendingSystemWidget(id, entry)
+            val bindIntent = viewModel.systemWidgetController.buildBindIntent(id, entry.info)
+            runCatching { widgetBindLauncher.launch(bindIntent) }.onFailure {
+                pendingSystemWidget = null
+                viewModel.systemWidgetController.deleteWidgetId(id)
+            }
+        }
+    }
+
+    // Interruptible 120Hz launch helper (launches immediately, animates Home in parallel)
+    fun launchAppSmooth(app: AppInfo, hostView: View?, rect: android.graphics.Rect?) {
+        if (rect != null && screenWidthPx > 0f && screenHeightPx > 0f) {
+            launchPivot = TransformOrigin(
+                pivotFractionX = (rect.centerX() / screenWidthPx).coerceIn(0.15f, 0.85f),
+                pivotFractionY = (rect.centerY() / screenHeightPx).coerceIn(0.15f, 0.85f)
+            )
+        } else {
+            launchPivot = TransformOrigin.Center
+        }
+        viewModel.launchApp(app, hostView, rect)
+
+        val animStyle = settings.appAnimationStyle
+        if (animStyle != AppAnimationStyle.OFF) {
+            val speed = settings.animationSpeed
+            val targetScale = when (animStyle) {
+                AppAnimationStyle.PIXEL_SPRING -> 0.93f
+                AppAnimationStyle.FLUID_ZOOM -> 0.86f
+                AppAnimationStyle.SNAPPY -> 0.96f
+                AppAnimationStyle.OFF -> 1f
+            }
+            scope.launch {
+                homeScaleAnim.animateTo(
+                    targetScale,
+                    spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMedium * speed)
+                )
+            }
+            scope.launch {
+                homeAlphaAnim.animateTo(
+                    0.82f,
+                    spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMedium * speed)
+                )
+            }
+            if (settings.wallpaperZoomOnLaunch) {
+                scope.launch {
+                    wallpaperZoomAnim.animateTo(
+                        1.06f,
+                        spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow * speed)
+                    )
+                }
+            }
+        }
+    }
+
+    // Silky 120Hz return spring whenever coming back to Home from any app (always interruptible)
+    LaunchedEffect(resumeTrigger) {
+        if (resumeTrigger > 0) {
+            val animStyle = settings.appAnimationStyle
+            val speed = settings.animationSpeed
+            if (animStyle == AppAnimationStyle.OFF) {
+                homeScaleAnim.snapTo(1f)
+                homeAlphaAnim.snapTo(1f)
+                wallpaperZoomAnim.snapTo(1f)
+            } else {
+                val startScale = when (animStyle) {
+                    AppAnimationStyle.PIXEL_SPRING -> 1.07f
+                    AppAnimationStyle.FLUID_ZOOM -> 1.13f
+                    AppAnimationStyle.SNAPPY -> 1.035f
+                    AppAnimationStyle.OFF -> 1f
+                }
+                val damping = when (animStyle) {
+                    AppAnimationStyle.FLUID_ZOOM -> 0.72f
+                    AppAnimationStyle.SNAPPY -> 0.86f
+                    else -> 0.76f
+                }
+                val stiffness = when (animStyle) {
+                    AppAnimationStyle.SNAPPY -> Spring.StiffnessMedium * speed
+                    else -> Spring.StiffnessMediumLow * speed
+                }
+                homeScaleAnim.snapTo(startScale)
+                homeAlphaAnim.snapTo(0.86f)
+                launch {
+                    homeScaleAnim.animateTo(1f, spring(dampingRatio = damping, stiffness = stiffness))
+                }
+                launch {
+                    homeAlphaAnim.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = stiffness * 1.2f))
+                }
+                if (settings.wallpaperZoomOnLaunch) {
+                    wallpaperZoomAnim.snapTo(1.055f)
+                    launch {
+                        wallpaperZoomAnim.animateTo(1f, spring(dampingRatio = 0.80f, stiffness = stiffness))
+                    }
+                } else {
+                    wallpaperZoomAnim.snapTo(1f)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(showAddWidgetSheet) {
+        if (showAddWidgetSheet) {
+            viewModel.refreshSystemWidgets()
+        }
+    }
+
+    val isDragging = dragSession?.hasEnteredDrag == true
+    val isDraggingFromFolderOutside = isDragging &&
+        dragSession?.source is DragSource.Folder &&
+        (folderCardBounds == null || folderCardBounds?.contains(dragSession!!.pointerRootOffset) != true)
 
     val activeDropTarget = remember(
         dragSession,
+        isDraggingFromFolderOutside,
         gridBounds,
         dockBounds,
         topRemoveBounds,
@@ -202,19 +439,23 @@ private fun HerLauncherRoot(
         settings,
         currentHomePage
     ) {
-        computeDropTarget(
-            session = dragSession,
-            gridBounds = gridBounds,
-            dockBounds = dockBounds,
-            topRemoveBounds = topRemoveBounds,
-            topInfoBounds = topInfoBounds,
-            topUninstallBounds = topUninstallBounds,
-            layout = layout,
-            dockCount = layout.dockKeys.count { appMap.containsKey(it) },
-            settings = settings,
-            currentPage = currentHomePage,
-            hitSlopPx = hitSlopPx
-        )
+        if (dragSession?.source is DragSource.Folder && !isDraggingFromFolderOutside) {
+            null
+        } else {
+            computeDropTarget(
+                session = dragSession,
+                gridBounds = gridBounds,
+                dockBounds = dockBounds,
+                topRemoveBounds = topRemoveBounds,
+                topInfoBounds = topInfoBounds,
+                topUninstallBounds = topUninstallBounds,
+                layout = layout,
+                dockCount = layout.dockKeys.size,
+                settings = settings,
+                currentPage = currentHomePage,
+                hitSlopPx = hitSlopPx
+            )
+        }
     }
 
     val onDragDelta: (Offset) -> Unit = { delta ->
@@ -244,42 +485,25 @@ private fun HerLauncherRoot(
                 when (val src = session.source) {
                     is DragSource.Home -> when (val item = src.item) {
                         is HomeItem.AppShortcut -> {
-                            val app = appMap[item.componentKey]
-                            if (app != null) {
-                                contextTargetApp = AppContextRequest(
-                                    app = app,
-                                    homeItem = item,
-                                    dockIndex = null,
-                                    folderId = null
-                                )
+                            appMap[item.componentKey]?.let { app ->
+                                contextTargetApp = AppContextRequest(app, item, null, null)
                             }
                         }
-                        is HomeItem.FolderItem -> contextTargetFolder = item
-                        is HomeItem.BuiltInWidget -> contextTargetWidget = item
+                        is HomeItem.FolderItem -> contextTargetFolder = item to null
+                        is HomeItem.BuiltInWidget,
+                        is HomeItem.SystemWidget -> contextTargetWidget = item
                     }
                     is DragSource.Dock -> {
-                        contextTargetApp = AppContextRequest(
-                            app = src.app,
-                            homeItem = null,
-                            dockIndex = src.index,
-                            folderId = null
-                        )
+                        contextTargetApp = AppContextRequest(src.app, null, src.index, null)
+                    }
+                    is DragSource.DockFolder -> {
+                        contextTargetFolder = src.folder to src.index
                     }
                     is DragSource.Drawer -> {
-                        contextTargetApp = AppContextRequest(
-                            app = src.app,
-                            homeItem = null,
-                            dockIndex = null,
-                            folderId = null
-                        )
+                        contextTargetApp = AppContextRequest(src.app, null, null, null)
                     }
                     is DragSource.Folder -> {
-                        contextTargetApp = AppContextRequest(
-                            app = src.app,
-                            homeItem = null,
-                            dockIndex = null,
-                            folderId = src.folderId
-                        )
+                        contextTargetApp = AppContextRequest(src.app, null, null, src.folderId)
                     }
                 }
             } else {
@@ -289,6 +513,7 @@ private fun HerLauncherRoot(
                         when (val src = session.source) {
                             is DragSource.Home -> viewModel.removeHomeItem(src.item.id)
                             is DragSource.Dock -> viewModel.removeFromDockAt(src.index)
+                            is DragSource.DockFolder -> viewModel.removeFromDockAt(src.index)
                             is DragSource.Folder -> {
                                 viewModel.removeAppFromFolder(src.folderId, src.app.key)
                                 activeFolderId = null
@@ -296,49 +521,38 @@ private fun HerLauncherRoot(
                             is DragSource.Drawer -> Unit
                         }
                     }
-                    is DropTarget.TopAppInfo -> {
-                        draggedApp?.let { viewModel.openAppInfo(it) }
-                    }
-                    is DropTarget.TopUninstall -> {
-                        draggedApp?.let { viewModel.requestUninstall(it) }
-                    }
+                    is DropTarget.TopAppInfo -> draggedApp?.let { viewModel.openAppInfo(it) }
+                    is DropTarget.TopUninstall -> draggedApp?.let { viewModel.requestUninstall(it) }
                     is DropTarget.DockSlot -> {
-                        if (draggedApp != null) {
-                            when (val src = session.source) {
-                                is DragSource.Home -> {
-                                    viewModel.dropAppInDock(
-                                        appKey = draggedApp.key,
-                                        targetSlot = dropTarget.index,
-                                        fromHomeItemId = src.item.id
-                                    )
-                                }
-                                is DragSource.Dock -> {
-                                    viewModel.dropAppInDock(
-                                        appKey = draggedApp.key,
-                                        targetSlot = dropTarget.index,
-                                        fromDockIndex = src.index
-                                    )
-                                }
-                                is DragSource.Folder -> {
-                                    viewModel.dropAppInDock(
-                                        appKey = draggedApp.key,
-                                        targetSlot = dropTarget.index,
-                                        fromFolderId = src.folderId
-                                    )
-                                    activeFolderId = null
-                                }
-                                is DragSource.Drawer -> {
-                                    viewModel.dropAppInDock(
-                                        appKey = draggedApp.key,
-                                        targetSlot = dropTarget.index
-                                    )
-                                    scope.launch {
-                                        focusSearchOnOpen = false
-                                        drawerAnim.animateTo(
-                                            0f,
-                                            spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
-                                        )
+                        when (val src = session.source) {
+                            is DragSource.Home -> {
+                                when (val item = src.item) {
+                                    is HomeItem.FolderItem -> {
+                                        viewModel.dropFolderInDock(item, dropTarget.index, fromHomeItemId = item.id)
                                     }
+                                    else -> draggedApp?.let { app ->
+                                        viewModel.dropAppInDock(app.key, dropTarget.index, fromHomeItemId = item.id)
+                                    }
+                                }
+                            }
+                            is DragSource.Dock -> {
+                                viewModel.dropAppInDock(src.app.key, dropTarget.index, fromDockIndex = src.index)
+                            }
+                            is DragSource.DockFolder -> {
+                                viewModel.dropFolderInDock(src.folder, dropTarget.index, fromDockIndex = src.index)
+                            }
+                            is DragSource.Folder -> {
+                                viewModel.dropAppInDock(src.app.key, dropTarget.index, fromFolderId = src.folderId)
+                                activeFolderId = null
+                            }
+                            is DragSource.Drawer -> {
+                                viewModel.dropAppInDock(src.app.key, dropTarget.index)
+                                scope.launch {
+                                    focusSearchOnOpen = false
+                                    drawerAnim.animateTo(
+                                        0f,
+                                        spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                                    )
                                 }
                             }
                         }
@@ -356,19 +570,16 @@ private fun HerLauncherRoot(
                         val addToFolderId = (dropTarget as? DropTarget.AddToFolder)?.folderId
 
                         when (val src = session.source) {
-                            is DragSource.Home -> {
-                                viewModel.moveHomeItem(src.item.id, page, row, col)
-                            }
-                            is DragSource.Dock -> {
-                                viewModel.dropDockAppOnHome(
-                                    dockIndex = src.index,
-                                    page = page,
-                                    row = row,
-                                    col = col,
-                                    mergeTargetId = mergeTargetId,
-                                    addToFolderId = addToFolderId
-                                )
-                            }
+                            is DragSource.Home -> viewModel.moveHomeItem(src.item.id, page, row, col)
+                            is DragSource.Dock -> viewModel.dropDockAppOnHome(
+                                dockIndex = src.index,
+                                page = page,
+                                row = row,
+                                col = col,
+                                mergeTargetId = mergeTargetId,
+                                addToFolderId = addToFolderId
+                            )
+                            is DragSource.DockFolder -> viewModel.dropDockFolderOnHome(src.index, page, row, col)
                             is DragSource.Folder -> {
                                 viewModel.dropFolderAppOnHome(
                                     folderId = src.folderId,
@@ -413,6 +624,7 @@ private fun HerLauncherRoot(
             showAddWidgetSheet = false
             activeFolderId = null
             addAppToFolderId = null
+            resizingItemId = null
             dragSession = null
             contextTargetApp = null
             contextTargetFolder = null
@@ -443,15 +655,12 @@ private fun HerLauncherRoot(
             }
         }
 
-        val isDragging = dragSession?.hasEnteredDrag == true
         val isDraggingFromDrawer = isDragging && dragSession?.source is DragSource.Drawer
-        val isDraggingFromFolder = isDragging && dragSession?.source is DragSource.Folder
         val isDrawerOpen by remember { derivedStateOf { drawerAnim.value > 0.5f && !isDraggingFromDrawer } }
         val isDrawerVisible by remember { derivedStateOf { drawerAnim.value > 0.01f || dragSession?.source is DragSource.Drawer } }
         val isDrawerFullyOpen by remember { derivedStateOf { drawerAnim.value > 0.96f } }
         val isHomeVisible by remember { derivedStateOf { drawerAnim.value < 0.985f || dragSession != null } }
         val isDrawerPartiallyActive by remember { derivedStateOf { drawerAnim.value > 0.05f } }
-
         val isOpaqueSurfaceOpen = activeSettingsPage != null || isDrawerOpen
 
         SideEffect {
@@ -460,6 +669,12 @@ private fun HerLauncherRoot(
             val lightIcons = if (isOpaqueSurfaceOpen) !isDark else false
             controller.isAppearanceLightStatusBars = lightIcons
             controller.isAppearanceLightNavigationBars = lightIcons
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (settings.hideStatusBar && !isOpaqueSurfaceOpen) {
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.statusBars())
+            }
         }
 
         BackHandler(
@@ -468,6 +683,7 @@ private fun HerLauncherRoot(
                 contextTargetFolder != null ||
                 contextTargetApp != null ||
                 addAppToFolderId != null ||
+                resizingItemId != null ||
                 activeFolder != null ||
                 showAddWidgetSheet ||
                 showHomeOptions ||
@@ -481,6 +697,7 @@ private fun HerLauncherRoot(
                 contextTargetFolder != null -> contextTargetFolder = null
                 contextTargetApp != null -> contextTargetApp = null
                 addAppToFolderId != null -> addAppToFolderId = null
+                resizingItemId != null -> resizingItemId = null
                 activeFolder != null -> activeFolderId = null
                 showAddWidgetSheet -> showAddWidgetSheet = false
                 showHomeOptions -> showHomeOptions = false
@@ -504,19 +721,27 @@ private fun HerLauncherRoot(
                         bitmap = wallpaperBackdrop!!,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val wz = wallpaperZoomAnim.value
+                                scaleX = wz
+                                scaleY = wz
+                            }
                     )
                 }
 
+                // Subtle contrast vignette + optional dark-theme wallpaper dim
+                val darkDimAlpha = if (isDark && settings.dimWallpaperInDark) 0.24f else 0f
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.Black.copy(alpha = 0.16f),
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.14f)
+                                    Color.Black.copy(alpha = 0.16f + darkDimAlpha),
+                                    Color.Black.copy(alpha = darkDimAlpha * 0.85f),
+                                    Color.Black.copy(alpha = 0.14f + darkDimAlpha)
                                 )
                             )
                         )
@@ -525,6 +750,8 @@ private fun HerLauncherRoot(
                 HomeScreen(
                     layout = layout,
                     appMap = appMap,
+                    notificationBadges = notificationBadges,
+                    systemWidgetController = viewModel.systemWidgetController,
                     settings = settings,
                     isDark = isDark,
                     weather = weather,
@@ -532,6 +759,9 @@ private fun HerLauncherRoot(
                     iconEngine = viewModel.iconEngine,
                     dragSession = dragSession,
                     activeDropTarget = activeDropTarget,
+                    resizingItemId = resizingItemId,
+                    onResizeWidget = viewModel::resizeWidget,
+                    onFinishResize = { resizingItemId = null },
                     onRegisterGridBounds = { gridBounds = it },
                     onRegisterDockBounds = { dockBounds = it },
                     onRegisterTopBarBounds = { remove, info, uninstall ->
@@ -557,16 +787,33 @@ private fun HerLauncherRoot(
                             startRootOffset = startOffset
                         )
                     },
+                    onDragStartDockFolder = { idx, folder, startOffset ->
+                        dragSession = DragSession(
+                            source = DragSource.DockFolder(idx, folder),
+                            app = null,
+                            homeItem = folder,
+                            pointerRootOffset = startOffset,
+                            startRootOffset = startOffset
+                        )
+                    },
                     onDragDelta = onDragDelta,
                     onDragEnd = onDragEnd,
                     onDragCancel = onDragCancel,
                     getDisplayLabel = viewModel::getDisplayLabel,
-                    onLaunchApp = { app, hostView, rect ->
-                        viewModel.launchApp(app, hostView, rect)
-                    },
+                    onLaunchApp = ::launchAppSmooth,
                     onOpenFolder = { folder -> activeFolderId = folder.id },
                     onUpdateQuickNote = viewModel::updateQuickNote,
                     onLongPressEmptySpace = { showHomeOptions = true },
+                    onDoubleTapEmptySpace = {
+                        if (!viewModel.lockScreen() && !HerLockAccessibilityService.isEnabled(context)) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                    },
                     onOpenSearch = {
                         scope.launch {
                             focusSearchOnOpen = true
@@ -610,22 +857,36 @@ private fun HerLauncherRoot(
                             )
                         }
                     },
-                    onSwipeDownShade = { viewModel.expandNotificationShade() },
+                    onSwipeDownAction = {
+                        when (settings.swipeDownAction) {
+                            SwipeDownAction.NOTIFICATIONS -> viewModel.expandNotificationShade()
+                            SwipeDownAction.SEARCH -> scope.launch {
+                                focusSearchOnOpen = true
+                                drawerAnim.animateTo(
+                                    1f,
+                                    spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                                )
+                            }
+                            SwipeDownAction.NONE -> Unit
+                        }
+                    },
                     currentPageChanged = { currentHomePage = it },
                     screenWidthPx = screenWidthPx,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
                             val p = if (isDraggingFromDrawer) 0f else drawerAnim.value
-                            val s = 1f - p * 0.06f
-                            scaleX = s
-                            scaleY = s
-                            alpha = 1f - p
+                            val drawerScale = 1f - p * 0.06f
+                            val combinedScale = drawerScale * homeScaleAnim.value
+                            transformOrigin = launchPivot
+                            scaleX = combinedScale
+                            scaleY = combinedScale
+                            alpha = (1f - p) * homeAlphaAnim.value
                         }
                 )
             }
 
-            // Pixel App Drawer Overlay
+            // Pixel App Drawer Overlay with Floating Liquid Glass Bar
             DrawerOverlay(
                 isVisible = isDrawerVisible,
                 isFullyOpen = isDrawerFullyOpen,
@@ -633,14 +894,14 @@ private fun HerLauncherRoot(
                 drawerProgressProvider = { drawerAnim.value },
                 focusSearchOnOpen = focusSearchOnOpen,
                 apps = visibleDrawerApps,
+                hiddenApps = hiddenDrawerApps,
+                notificationBadges = notificationBadges,
                 layout = layout,
                 settings = settings,
                 isDark = isDark,
                 iconEngine = viewModel.iconEngine,
                 getDisplayLabel = viewModel::getDisplayLabel,
-                onLaunchApp = { app, hostView, rect ->
-                    viewModel.launchApp(app, hostView, rect)
-                },
+                onLaunchApp = ::launchAppSmooth,
                 onDragStartApp = { app, startOffset ->
                     dragSession = DragSession(
                         source = DragSource.Drawer(app),
@@ -681,19 +942,22 @@ private fun HerLauncherRoot(
             // Folder Expand Modal
             FolderModalOverlay(
                 folder = activeFolder,
-                hiddenDuringDrag = isDraggingFromFolder,
+                hiddenDuringDrag = isDraggingFromFolderOutside,
                 appMap = appMap,
+                notificationBadges = notificationBadges,
                 iconEngine = viewModel.iconEngine,
                 settings = settings,
                 isDark = isDark,
                 getDisplayLabel = viewModel::getDisplayLabel,
+                onCardBoundsChanged = { folderCardBounds = it },
                 onDismiss = { activeFolderId = null },
                 onRename = { newTitle ->
                     activeFolder?.let { viewModel.renameFolder(it.id, newTitle) }
                 },
-                onLaunchApp = { app, hostView, rect ->
-                    viewModel.launchApp(app, hostView, rect)
+                onReorderApp = { fromIdx, toIdx ->
+                    activeFolder?.let { viewModel.reorderFolderApp(it.id, fromIdx, toIdx) }
                 },
+                onLaunchApp = ::launchAppSmooth,
                 onDragAppStart = { app, startOffset ->
                     activeFolder?.let { folder ->
                         dragSession = DragSession(
@@ -713,7 +977,7 @@ private fun HerLauncherRoot(
                 }
             )
 
-            // Pixel Settings & Wallpaper & Style Overlay
+            // Expanded Pixel Settings & Liquid Glass Wallpaper & Style Overlay
             AnimatedVisibility(
                 visible = activeSettingsPage != null,
                 enter = slideInVertically(
@@ -728,6 +992,8 @@ private fun HerLauncherRoot(
                         settings = settings,
                         isDark = isDark,
                         isDefaultHome = isDefaultHome,
+                        appVersionName = viewModel.appVersionName,
+                        updateState = updateState,
                         allApps = allApps,
                         iconPacks = iconPacks,
                         wallpaperSeeds = wallpaperSeeds,
@@ -737,6 +1003,7 @@ private fun HerLauncherRoot(
                         onRequestDefaultHomeIntent = viewModel::openDefaultHomeSelector,
                         onRefreshDefaultHome = viewModel::refreshDefaultHomeStatus,
                         onRefreshIconPacks = viewModel::refreshIconPacks,
+                        onApplyPreset = viewModel::applyStylePreset,
                         onSetThemeMode = viewModel::setThemeMode,
                         onSetPaletteSource = viewModel::setPaletteSource,
                         onSetPaletteStyle = viewModel::setPaletteStyle,
@@ -744,8 +1011,10 @@ private fun HerLauncherRoot(
                         onSetIconShape = viewModel::setIconShape,
                         onSetIconThemeMode = viewModel::setIconThemeMode,
                         onSetIconScale = viewModel::setIconScale,
+                        onSetFolderPreviewStyle = viewModel::setFolderPreviewStyle,
                         onSetActiveIconPack = viewModel::setActiveIconPack,
                         onSetGridSize = viewModel::setGridSize,
+                        onSetDrawerColumns = viewModel::setDrawerColumns,
                         onSetShowHomeLabels = viewModel::setShowHomeLabels,
                         onSetShowDrawerLabels = viewModel::setShowDrawerLabels,
                         onSetShowAtAGlance = viewModel::setShowAtAGlance,
@@ -753,7 +1022,14 @@ private fun HerLauncherRoot(
                         onSetWeatherCity = viewModel::setWeatherCity,
                         onSetShowSearchInDock = viewModel::setShowSearchInDock,
                         onSetShowSuggestedApps = viewModel::setShowSuggestedApps,
-                        onSetSwipeDownNotifications = viewModel::setSwipeDownNotifications,
+                        onSetSwipeDownAction = viewModel::setSwipeDownAction,
+                        onSetDoubleTapToLock = viewModel::setDoubleTapToLock,
+                        onSetShowNotificationDots = viewModel::setShowNotificationDots,
+                        onSetAppAnimationStyle = viewModel::setAppAnimationStyle,
+                        onSetAnimationSpeed = viewModel::setAnimationSpeed,
+                        onSetWallpaperZoomOnLaunch = viewModel::setWallpaperZoomOnLaunch,
+                        onSetDimWallpaperInDark = viewModel::setDimWallpaperInDark,
+                        onSetHideStatusBar = viewModel::setHideStatusBar,
                         onUpdateGlass = viewModel::updateGlassDock,
                         onPickWallpaper = viewModel::pickWallpaperFromUri,
                         onClearCustomWallpaperBg = viewModel::clearCustomWallpaperBackground,
@@ -761,6 +1037,7 @@ private fun HerLauncherRoot(
                         onExportBackup = viewModel::exportLayoutJson,
                         onImportBackup = viewModel::importLayoutJson,
                         onResetLayout = viewModel::resetHomeLayout,
+                        onCheckUpdate = viewModel::checkForUpdate,
                         onOpenWidgetsSheet = { showAddWidgetSheet = true },
                         onClose = { activeSettingsPage = null }
                     )
@@ -775,6 +1052,7 @@ private fun HerLauncherRoot(
                     activeSession.app != null -> viewModel.getDisplayLabel(activeSession.app)
                     activeSession.homeItem is HomeItem.FolderItem -> activeSession.homeItem.title.ifBlank { "Папка" }
                     activeSession.homeItem is HomeItem.BuiltInWidget -> activeSession.homeItem.widgetType.title
+                    activeSession.homeItem is HomeItem.SystemWidget -> "Виджет"
                     else -> ""
                 }
                 FloatingDragIcon(
@@ -800,6 +1078,7 @@ private fun HerLauncherRoot(
                 app = req.app,
                 displayLabel = viewModel.getDisplayLabel(req.app),
                 shortcuts = shortcuts,
+                notificationBadge = if (settings.showNotificationDots) notificationBadges[req.app.packageName] else null,
                 isOnHomeGrid = req.homeItem != null,
                 isInDock = req.app.key in layout.dockKeys,
                 folderContextId = req.folderId,
@@ -812,14 +1091,8 @@ private fun HerLauncherRoot(
                     viewModel.addAppToHome(req.app, currentHomePage)
                     scope.launch { drawerAnim.animateTo(0f) }
                 },
-                onRemoveFromHome = {
-                    req.homeItem?.let { viewModel.removeHomeItem(it.id) }
-                },
-                onRemoveFromFolder = {
-                    req.folderId?.let { fId ->
-                        viewModel.removeAppFromFolder(fId, req.app.key)
-                    }
-                },
+                onRemoveFromHome = { req.homeItem?.let { viewModel.removeHomeItem(it.id) } },
+                onRemoveFromFolder = { req.folderId?.let { fId -> viewModel.removeAppFromFolder(fId, req.app.key) } },
                 onToggleDock = { viewModel.toggleDockApp(req.app.key) },
                 onCustomize = { customizeTargetApp = req.app },
                 onHideApp = { viewModel.toggleHiddenApp(req.app.key) },
@@ -828,13 +1101,16 @@ private fun HerLauncherRoot(
             )
         }
 
-        contextTargetFolder?.let { folder ->
+        contextTargetFolder?.let { (folder, dockIdx) ->
             FolderActionSheet(
                 folder = folder,
                 onDismiss = { contextTargetFolder = null },
                 onOpen = { activeFolderId = folder.id },
                 onRename = { newName -> viewModel.renameFolder(folder.id, newName) },
-                onRemove = { viewModel.removeHomeItem(folder.id) }
+                onRemove = {
+                    if (dockIdx != null) viewModel.removeFromDockAt(dockIdx)
+                    else viewModel.removeHomeItem(folder.id)
+                }
             )
         }
 
@@ -842,6 +1118,7 @@ private fun HerLauncherRoot(
             WidgetActionSheet(
                 widget = widget,
                 onDismiss = { contextTargetWidget = null },
+                onStartResize = { resizingItemId = widget.id },
                 onRemove = { viewModel.removeHomeItem(widget.id) }
             )
         }
@@ -870,9 +1147,15 @@ private fun HerLauncherRoot(
 
         if (showAddWidgetSheet) {
             AddWidgetSheet(
+                systemWidgets = installedSystemWidgets,
+                isDark = isDark,
+                refractionStrength = settings.glassDock.refractionStrength,
                 onDismiss = { showAddWidgetSheet = false },
-                onSelectWidget = { widgetType ->
+                onSelectBuiltInWidget = { widgetType ->
                     viewModel.addBuiltInWidget(widgetType, currentHomePage)
+                },
+                onSelectSystemWidget = { entry ->
+                    requestAddSystemWidget(entry)
                 }
             )
         }
@@ -925,10 +1208,12 @@ private fun computeDropTarget(
         return DropTarget.TopRemove
     }
 
-    if (session.app != null && dockBounds != null) {
+    val canDropInDock = session.app != null || session.homeItem is HomeItem.FolderItem
+    if (canDropInDock && dockBounds != null) {
         val dockHitRect = dockBounds.inflateForHit(hitSlopPx)
         if (dockHitRect.contains(p)) {
-            val targetCount = if (session.source is DragSource.Dock) {
+            val isFromDock = session.source is DragSource.Dock || session.source is DragSource.DockFolder
+            val targetCount = if (isFromDock) {
                 dockCount.coerceIn(1, 5)
             } else {
                 (dockCount + 1).coerceIn(1, 5)
@@ -955,7 +1240,8 @@ private fun computeDropTarget(
             val draggedHomeId = (session.source as? DragSource.Home)?.item?.id
             val isDraggingSingleApp = session.app != null &&
                 session.homeItem !is HomeItem.FolderItem &&
-                session.homeItem !is HomeItem.BuiltInWidget
+                session.homeItem !is HomeItem.BuiltInWidget &&
+                session.homeItem !is HomeItem.SystemWidget
 
             if (isDraggingSingleApp) {
                 val occupant = layout.items.firstOrNull {
