@@ -10,6 +10,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -50,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -78,6 +81,8 @@ import kotlin.math.sin
 @Composable
 fun MaterialYouWidgetCard(
     widget: HomeItem.BuiltInWidget,
+    useGlassSurface: Boolean = true,
+    isDark: Boolean = false,
     isHiddenForDrag: Boolean = false,
     onDragStart: (Offset) -> Unit = {},
     onDrag: (Offset) -> Unit = {},
@@ -99,6 +104,15 @@ fun MaterialYouWidgetCard(
     )
     val boxBounds = remember { arrayOf<androidx.compose.ui.geometry.Rect?>(null) }
 
+    val glassAlpha = if (useGlassSurface) (if (isDark) 0.72f else 0.78f) else 0.94f
+    val glassRim = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = if (isDark) 0.28f else 0.72f),
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+            Color.White.copy(alpha = if (isDark) 0.08f else 0.24f)
+        )
+    )
+
     Surface(
         modifier = modifier
             .fillMaxSize()
@@ -109,6 +123,10 @@ fun MaterialYouWidgetCard(
             }
             .onGloballyPositioned { boxBounds[0] = it.boundsInWindow() }
             .clip(RoundedCornerShape(28.dp))
+            .then(
+                if (useGlassSurface) Modifier.border(1.dp, glassRim, RoundedCornerShape(28.dp))
+                else Modifier
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null
@@ -152,11 +170,11 @@ fun MaterialYouWidgetCard(
             },
         shape = RoundedCornerShape(28.dp),
         color = when (widget.widgetType) {
-            BuiltInWidgetType.CLOCK_ANALOG -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
-            BuiltInWidgetType.QUICK_NOTE -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f)
-            else -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f)
+            BuiltInWidgetType.CLOCK_ANALOG -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = glassAlpha)
+            BuiltInWidgetType.QUICK_NOTE -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = glassAlpha)
+            else -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = glassAlpha)
         },
-        tonalElevation = 3.dp
+        tonalElevation = if (useGlassSurface) 0.dp else 3.dp
     ) {
         when (widget.widgetType) {
             BuiltInWidgetType.CLOCK_DIGITAL -> DigitalPixelClockContent()

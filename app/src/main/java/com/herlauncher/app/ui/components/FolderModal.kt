@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
@@ -366,10 +367,24 @@ fun FolderModalOverlay(
             ),
         contentAlignment = Alignment.Center
     ) {
+        val folderBg = if (settings.glassWidgets) {
+            scheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.84f else 0.90f)
+        } else {
+            scheme.surfaceContainerHigh
+        }
+        val folderRim = Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = if (isDark) 0.28f else 0.72f),
+                scheme.primary.copy(alpha = 0.20f),
+                Color.White.copy(alpha = if (isDark) 0.08f else 0.22f)
+            )
+        )
+
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp)
+                .border(1.dp, folderRim, RoundedCornerShape(32.dp))
                 .onGloballyPositioned { onCardBoundsChanged(it.boundsInWindow()) }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -377,7 +392,7 @@ fun FolderModalOverlay(
                     onClick = {}
                 ),
             shape = RoundedCornerShape(32.dp),
-            color = scheme.surfaceContainerHigh,
+            color = folderBg,
             tonalElevation = 8.dp
         ) {
             Column(modifier = Modifier.padding(20.dp)) {

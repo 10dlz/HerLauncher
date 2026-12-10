@@ -16,6 +16,7 @@ import com.herlauncher.app.model.BuiltInWidgetType
 import com.herlauncher.app.model.FolderPreviewStyle
 import com.herlauncher.app.model.GlassDockSettings
 import com.herlauncher.app.model.GlassStyle
+import com.herlauncher.app.model.HomeHeaderStyle
 import com.herlauncher.app.model.HomeItem
 import com.herlauncher.app.model.IconShape
 import com.herlauncher.app.model.IconThemeMode
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -44,6 +46,8 @@ class LayoutStore(private val context: Context) {
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DARK_START_HOUR = intPreferencesKey("dark_start_hour")
+        val DARK_END_HOUR = intPreferencesKey("dark_end_hour")
         val PALETTE_SOURCE = stringPreferencesKey("palette_source")
         val PALETTE_STYLE = stringPreferencesKey("palette_style")
         val SEED_COLOR = intPreferencesKey("seed_color")
@@ -54,13 +58,28 @@ class LayoutStore(private val context: Context) {
         val GRID_COLUMNS = intPreferencesKey("grid_columns")
         val GRID_ROWS = intPreferencesKey("grid_rows")
         val DRAWER_COLUMNS = intPreferencesKey("drawer_columns")
+        val HOME_MAIN_PAGE = intPreferencesKey("home_main_page")
+        val LOCK_HOME_LAYOUT = booleanPreferencesKey("lock_home_layout")
         val SHOW_HOME_LABELS = booleanPreferencesKey("show_home_labels")
         val SHOW_DRAWER_LABELS = booleanPreferencesKey("show_drawer_labels")
         val SHOW_AT_A_GLANCE = booleanPreferencesKey("show_at_a_glance")
+        val HOME_HEADER_STYLE = stringPreferencesKey("home_header_style")
         val SHOW_WEATHER = booleanPreferencesKey("show_weather")
+        val SHOW_MEDIA_IN_HEADER = booleanPreferencesKey("show_media_in_header")
         val WEATHER_CITY = stringPreferencesKey("weather_city")
+        val ENABLE_SMART_FEED = booleanPreferencesKey("enable_smart_feed")
+        val SMART_FEED_MEDIA = booleanPreferencesKey("smart_feed_media")
+        val SMART_FEED_CONTROLS = booleanPreferencesKey("smart_feed_controls")
+        val SMART_FEED_NOTE = booleanPreferencesKey("smart_feed_note")
         val SHOW_SEARCH_IN_DOCK = booleanPreferencesKey("show_search_in_dock")
         val SHOW_SUGGESTED_DRAWER = booleanPreferencesKey("show_suggested_drawer")
+        val SHOW_DRAWER_CATEGORIES = booleanPreferencesKey("show_drawer_categories")
+        val HIDE_HIDDEN_TAB = booleanPreferencesKey("hide_hidden_tab")
+        val LOCK_HIDDEN_BIOMETRICS = booleanPreferencesKey("lock_hidden_biometrics")
+        val SEARCH_CONTACTS = booleanPreferencesKey("search_contacts")
+        val SEARCH_SETTINGS = booleanPreferencesKey("search_settings")
+        val ENTER_LAUNCHES_FIRST = booleanPreferencesKey("enter_launches_first")
+        val HIDE_KB_SCROLL = booleanPreferencesKey("hide_kb_scroll")
         val SWIPE_DOWN_NOTIFS = booleanPreferencesKey("swipe_down_notifs")
         val SWIPE_DOWN_ACTION = stringPreferencesKey("swipe_down_action")
         val DOUBLE_TAP_LOCK = booleanPreferencesKey("double_tap_lock")
@@ -69,8 +88,10 @@ class LayoutStore(private val context: Context) {
         val APP_ANIM_STYLE = stringPreferencesKey("app_anim_style")
         val ANIM_SPEED = floatPreferencesKey("anim_speed")
         val WALLPAPER_ZOOM_LAUNCH = booleanPreferencesKey("wallpaper_zoom_launch")
+        val WALLPAPER_PARALLAX = floatPreferencesKey("wallpaper_parallax")
         val DIM_WALLPAPER_DARK = booleanPreferencesKey("dim_wallpaper_dark")
         val HIDE_STATUS_BAR = booleanPreferencesKey("hide_status_bar")
+        val GLASS_WIDGETS = booleanPreferencesKey("glass_widgets")
         val GLASS_ENABLED = booleanPreferencesKey("glass_enabled")
         val GLASS_STYLE = stringPreferencesKey("glass_style")
         val GLASS_OPACITY = floatPreferencesKey("glass_opacity")
@@ -82,6 +103,7 @@ class LayoutStore(private val context: Context) {
         val HIDDEN_APPS = stringSetPreferencesKey("hidden_apps")
         val CUSTOM_LABELS_JSON = stringPreferencesKey("custom_labels_json")
         val CUSTOM_ICONS_JSON = stringPreferencesKey("custom_icons_json")
+        val CUSTOM_SWIPE_UP_JSON = stringPreferencesKey("custom_swipe_up_json")
         val CUSTOM_WALLPAPER_PATH = stringPreferencesKey("custom_wallpaper_path")
         val USE_CUSTOM_WALLPAPER_BG = booleanPreferencesKey("use_custom_wallpaper_bg")
     }
@@ -98,6 +120,8 @@ class LayoutStore(private val context: Context) {
         return LauncherSettings(
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM,
+            darkScheduleStartHour = prefs[Keys.DARK_START_HOUR] ?: 21,
+            darkScheduleEndHour = prefs[Keys.DARK_END_HOUR] ?: 7,
             paletteSource = prefs[Keys.PALETTE_SOURCE]?.let { runCatching { PaletteSource.valueOf(it) }.getOrNull() }
                 ?: PaletteSource.WALLPAPER_SYSTEM,
             paletteStyle = prefs[Keys.PALETTE_STYLE]?.let { runCatching { PaletteStyle.valueOf(it) }.getOrNull() }
@@ -112,13 +136,30 @@ class LayoutStore(private val context: Context) {
             gridColumns = prefs[Keys.GRID_COLUMNS] ?: 4,
             gridRows = prefs[Keys.GRID_ROWS] ?: 5,
             drawerColumns = prefs[Keys.DRAWER_COLUMNS] ?: 4,
+            homeMainPage = prefs[Keys.HOME_MAIN_PAGE] ?: 0,
+            lockHomeLayout = prefs[Keys.LOCK_HOME_LAYOUT] ?: false,
             showHomeLabels = prefs[Keys.SHOW_HOME_LABELS] ?: true,
             showDrawerLabels = prefs[Keys.SHOW_DRAWER_LABELS] ?: true,
             showAtAGlance = prefs[Keys.SHOW_AT_A_GLANCE] ?: true,
+            homeHeaderStyle = prefs[Keys.HOME_HEADER_STYLE]
+                ?.let { runCatching { HomeHeaderStyle.valueOf(it) }.getOrNull() }
+                ?: HomeHeaderStyle.EXPRESSIVE_CLOCK,
             showWeatherInAtAGlance = prefs[Keys.SHOW_WEATHER] ?: true,
+            showMediaInHeader = prefs[Keys.SHOW_MEDIA_IN_HEADER] ?: true,
             weatherCity = prefs[Keys.WEATHER_CITY] ?: "",
+            enableSmartFeedPage = prefs[Keys.ENABLE_SMART_FEED] ?: true,
+            smartFeedShowMedia = prefs[Keys.SMART_FEED_MEDIA] ?: true,
+            smartFeedShowControls = prefs[Keys.SMART_FEED_CONTROLS] ?: true,
+            smartFeedShowNote = prefs[Keys.SMART_FEED_NOTE] ?: true,
             showSearchInDock = prefs[Keys.SHOW_SEARCH_IN_DOCK] ?: true,
             showSuggestedAppsInDrawer = prefs[Keys.SHOW_SUGGESTED_DRAWER] ?: true,
+            showDrawerCategories = prefs[Keys.SHOW_DRAWER_CATEGORIES] ?: true,
+            hideHiddenTabCompletely = prefs[Keys.HIDE_HIDDEN_TAB] ?: false,
+            lockHiddenWithBiometrics = prefs[Keys.LOCK_HIDDEN_BIOMETRICS] ?: false,
+            searchContactsEnabled = prefs[Keys.SEARCH_CONTACTS] ?: false,
+            searchSettingsEnabled = prefs[Keys.SEARCH_SETTINGS] ?: true,
+            enterLaunchesFirstResult = prefs[Keys.ENTER_LAUNCHES_FIRST] ?: true,
+            hideKeyboardOnScroll = prefs[Keys.HIDE_KB_SCROLL] ?: true,
             swipeDownAction = swipeAction,
             doubleTapToLock = prefs[Keys.DOUBLE_TAP_LOCK] ?: false,
             showNotificationDots = prefs[Keys.SHOW_NOTIF_DOTS] ?: true,
@@ -130,8 +171,10 @@ class LayoutStore(private val context: Context) {
                 ?: AppAnimationStyle.PIXEL_SPRING,
             animationSpeed = prefs[Keys.ANIM_SPEED] ?: 1.0f,
             wallpaperZoomOnLaunch = prefs[Keys.WALLPAPER_ZOOM_LAUNCH] ?: true,
+            wallpaperParallax = prefs[Keys.WALLPAPER_PARALLAX] ?: 0.45f,
             dimWallpaperInDark = prefs[Keys.DIM_WALLPAPER_DARK] ?: true,
             hideStatusBar = prefs[Keys.HIDE_STATUS_BAR] ?: false,
+            glassWidgets = prefs[Keys.GLASS_WIDGETS] ?: true,
             glassDock = GlassDockSettings(
                 enabled = prefs[Keys.GLASS_ENABLED] ?: true,
                 style = prefs[Keys.GLASS_STYLE]?.let { runCatching { GlassStyle.valueOf(it) }.getOrNull() }
@@ -146,6 +189,7 @@ class LayoutStore(private val context: Context) {
             hiddenAppKeys = prefs[Keys.HIDDEN_APPS] ?: emptySet(),
             customLabels = decodeStringMap(prefs[Keys.CUSTOM_LABELS_JSON]),
             customIconUriByKey = decodeStringMap(prefs[Keys.CUSTOM_ICONS_JSON]),
+            customSwipeUpByKey = decodeStringMap(prefs[Keys.CUSTOM_SWIPE_UP_JSON]),
             customWallpaperPath = prefs[Keys.CUSTOM_WALLPAPER_PATH]?.takeIf { it.isNotBlank() },
             useCustomWallpaperBackground = prefs[Keys.USE_CUSTOM_WALLPAPER_BG] ?: false
         )
@@ -158,6 +202,8 @@ class LayoutStore(private val context: Context) {
             val current = decodeSettings(prefs)
             val updated = transform(current)
             prefs[Keys.THEME_MODE] = updated.themeMode.name
+            prefs[Keys.DARK_START_HOUR] = updated.darkScheduleStartHour
+            prefs[Keys.DARK_END_HOUR] = updated.darkScheduleEndHour
             prefs[Keys.PALETTE_SOURCE] = updated.paletteSource.name
             prefs[Keys.PALETTE_STYLE] = updated.paletteStyle.name
             prefs[Keys.SEED_COLOR] = updated.seedColorArgb
@@ -168,13 +214,28 @@ class LayoutStore(private val context: Context) {
             prefs[Keys.GRID_COLUMNS] = updated.gridColumns
             prefs[Keys.GRID_ROWS] = updated.gridRows
             prefs[Keys.DRAWER_COLUMNS] = updated.drawerColumns
+            prefs[Keys.HOME_MAIN_PAGE] = updated.homeMainPage
+            prefs[Keys.LOCK_HOME_LAYOUT] = updated.lockHomeLayout
             prefs[Keys.SHOW_HOME_LABELS] = updated.showHomeLabels
             prefs[Keys.SHOW_DRAWER_LABELS] = updated.showDrawerLabels
             prefs[Keys.SHOW_AT_A_GLANCE] = updated.showAtAGlance
+            prefs[Keys.HOME_HEADER_STYLE] = updated.homeHeaderStyle.name
             prefs[Keys.SHOW_WEATHER] = updated.showWeatherInAtAGlance
+            prefs[Keys.SHOW_MEDIA_IN_HEADER] = updated.showMediaInHeader
             prefs[Keys.WEATHER_CITY] = updated.weatherCity
+            prefs[Keys.ENABLE_SMART_FEED] = updated.enableSmartFeedPage
+            prefs[Keys.SMART_FEED_MEDIA] = updated.smartFeedShowMedia
+            prefs[Keys.SMART_FEED_CONTROLS] = updated.smartFeedShowControls
+            prefs[Keys.SMART_FEED_NOTE] = updated.smartFeedShowNote
             prefs[Keys.SHOW_SEARCH_IN_DOCK] = updated.showSearchInDock
             prefs[Keys.SHOW_SUGGESTED_DRAWER] = updated.showSuggestedAppsInDrawer
+            prefs[Keys.SHOW_DRAWER_CATEGORIES] = updated.showDrawerCategories
+            prefs[Keys.HIDE_HIDDEN_TAB] = updated.hideHiddenTabCompletely
+            prefs[Keys.LOCK_HIDDEN_BIOMETRICS] = updated.lockHiddenWithBiometrics
+            prefs[Keys.SEARCH_CONTACTS] = updated.searchContactsEnabled
+            prefs[Keys.SEARCH_SETTINGS] = updated.searchSettingsEnabled
+            prefs[Keys.ENTER_LAUNCHES_FIRST] = updated.enterLaunchesFirstResult
+            prefs[Keys.HIDE_KB_SCROLL] = updated.hideKeyboardOnScroll
             prefs[Keys.SWIPE_DOWN_NOTIFS] = updated.swipeDownForNotifications
             prefs[Keys.SWIPE_DOWN_ACTION] = updated.swipeDownAction.name
             prefs[Keys.DOUBLE_TAP_LOCK] = updated.doubleTapToLock
@@ -183,8 +244,10 @@ class LayoutStore(private val context: Context) {
             prefs[Keys.APP_ANIM_STYLE] = updated.appAnimationStyle.name
             prefs[Keys.ANIM_SPEED] = updated.animationSpeed
             prefs[Keys.WALLPAPER_ZOOM_LAUNCH] = updated.wallpaperZoomOnLaunch
+            prefs[Keys.WALLPAPER_PARALLAX] = updated.wallpaperParallax
             prefs[Keys.DIM_WALLPAPER_DARK] = updated.dimWallpaperInDark
             prefs[Keys.HIDE_STATUS_BAR] = updated.hideStatusBar
+            prefs[Keys.GLASS_WIDGETS] = updated.glassWidgets
             prefs[Keys.GLASS_ENABLED] = updated.glassDock.enabled
             prefs[Keys.GLASS_STYLE] = updated.glassDock.style.name
             prefs[Keys.GLASS_OPACITY] = updated.glassDock.opacity
@@ -196,6 +259,7 @@ class LayoutStore(private val context: Context) {
             prefs[Keys.HIDDEN_APPS] = updated.hiddenAppKeys
             prefs[Keys.CUSTOM_LABELS_JSON] = encodeStringMap(updated.customLabels)
             prefs[Keys.CUSTOM_ICONS_JSON] = encodeStringMap(updated.customIconUriByKey)
+            prefs[Keys.CUSTOM_SWIPE_UP_JSON] = encodeStringMap(updated.customSwipeUpByKey)
             prefs[Keys.CUSTOM_WALLPAPER_PATH] = updated.customWallpaperPath.orEmpty()
             prefs[Keys.USE_CUSTOM_WALLPAPER_BG] = updated.useCustomWallpaperBackground
         }
@@ -218,6 +282,13 @@ class LayoutStore(private val context: Context) {
         resolved
     }
 
+    suspend fun reloadLayoutFromDisk(): LauncherLayout? = withContext(Dispatchers.IO) {
+        if (!layoutFile.exists()) return@withContext _layout.value
+        val parsed = runCatching { decodeLayout(layoutFile.readText()) }.getOrNull() ?: return@withContext _layout.value
+        _layout.value = parsed
+        parsed
+    }
+
     suspend fun saveLayout(newLayout: LauncherLayout) = withContext(Dispatchers.IO) {
         _layout.value = newLayout
         saveLayoutInternal(newLayout)
@@ -230,16 +301,193 @@ class LayoutStore(private val context: Context) {
         fresh
     }
 
+    suspend fun appendPinnedShortcut(
+        packageName: String,
+        shortcutId: String,
+        label: String,
+        iconPath: String?,
+        cols: Int,
+        rows: Int
+    ) = withContext(Dispatchers.IO) {
+        val base = (if (layoutFile.exists()) runCatching { decodeLayout(layoutFile.readText()) }.getOrNull() else null)
+            ?: _layout.value
+            ?: LauncherLayout()
+
+        var targetPage = base.pageCount
+        var targetRow = 0
+        var targetCol = 0
+        outer@ for (p in 0 until base.pageCount) {
+            val pageItems = base.items.filter { it.page == p }
+            for (r in 0 until rows) {
+                for (c in 0 until cols) {
+                    val occupied = pageItems.any { r in it.row until (it.row + it.spanY) && c in it.col until (it.col + it.spanX) }
+                    if (!occupied) {
+                        targetPage = p
+                        targetRow = r
+                        targetCol = c
+                        break@outer
+                    }
+                }
+            }
+        }
+        val item = HomeItem.PinnedShortcut(
+            id = UUID.randomUUID().toString(),
+            page = targetPage,
+            row = targetRow,
+            col = targetCol,
+            packageName = packageName,
+            shortcutId = shortcutId,
+            label = label,
+            iconPath = iconPath
+        )
+        val updated = base.copy(
+            pageCount = maxOf(base.pageCount, targetPage + 1),
+            items = base.items + item
+        )
+        saveLayout(updated)
+        externalReloadTick.value++
+    }
+
+    suspend fun exportFullBackupJson(): String = withContext(Dispatchers.IO) {
+        val layoutObj = _layout.value?.let { JSONObject(encodeLayout(it)) } ?: JSONObject()
+        val settings = settingsFlow.first()
+        val root = JSONObject()
+        root.put("herLauncherBackupVersion", 2)
+        root.put("layout", layoutObj)
+        root.put("settings", encodeSettingsJson(settings))
+        root.toString(2)
+    }
+
     fun exportLayoutJson(): String {
         val current = _layout.value ?: return "{}"
         return encodeLayout(current)
     }
 
     suspend fun importLayoutJson(rawJson: String): Boolean = withContext(Dispatchers.IO) {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return@withContext false
+        if (root.has("layout") && root.optJSONObject("layout") != null) {
+            val layoutObj = root.optJSONObject("layout") ?: return@withContext false
+            val parsedLayout = runCatching { decodeLayout(layoutObj.toString()) }.getOrNull() ?: return@withContext false
+            _layout.value = parsedLayout
+            saveLayoutInternal(parsedLayout)
+            root.optJSONObject("settings")?.let { settingsObj ->
+                runCatching { applySettingsJson(settingsObj) }
+            }
+            return@withContext true
+        }
         val parsed = runCatching { decodeLayout(rawJson) }.getOrNull() ?: return@withContext false
         _layout.value = parsed
         saveLayoutInternal(parsed)
         true
+    }
+
+    private fun encodeSettingsJson(s: LauncherSettings): JSONObject = JSONObject().apply {
+        put("themeMode", s.themeMode.name)
+        put("darkScheduleStartHour", s.darkScheduleStartHour)
+        put("darkScheduleEndHour", s.darkScheduleEndHour)
+        put("paletteSource", s.paletteSource.name)
+        put("paletteStyle", s.paletteStyle.name)
+        put("seedColorArgb", s.seedColorArgb)
+        put("iconShape", s.iconShape.name)
+        put("iconThemeMode", s.iconThemeMode.name)
+        put("iconScale", s.iconScale.toDouble())
+        put("gridColumns", s.gridColumns)
+        put("gridRows", s.gridRows)
+        put("drawerColumns", s.drawerColumns)
+        put("homeMainPage", s.homeMainPage)
+        put("lockHomeLayout", s.lockHomeLayout)
+        put("showHomeLabels", s.showHomeLabels)
+        put("showDrawerLabels", s.showDrawerLabels)
+        put("showAtAGlance", s.showAtAGlance)
+        put("homeHeaderStyle", s.homeHeaderStyle.name)
+        put("showWeatherInAtAGlance", s.showWeatherInAtAGlance)
+        put("showMediaInHeader", s.showMediaInHeader)
+        put("weatherCity", s.weatherCity)
+        put("enableSmartFeedPage", s.enableSmartFeedPage)
+        put("smartFeedShowMedia", s.smartFeedShowMedia)
+        put("smartFeedShowControls", s.smartFeedShowControls)
+        put("smartFeedShowNote", s.smartFeedShowNote)
+        put("showSearchInDock", s.showSearchInDock)
+        put("showSuggestedAppsInDrawer", s.showSuggestedAppsInDrawer)
+        put("showDrawerCategories", s.showDrawerCategories)
+        put("swipeDownAction", s.swipeDownAction.name)
+        put("doubleTapToLock", s.doubleTapToLock)
+        put("showNotificationDots", s.showNotificationDots)
+        put("folderPreviewStyle", s.folderPreviewStyle.name)
+        put("appAnimationStyle", s.appAnimationStyle.name)
+        put("animationSpeed", s.animationSpeed.toDouble())
+        put("wallpaperZoomOnLaunch", s.wallpaperZoomOnLaunch)
+        put("wallpaperParallax", s.wallpaperParallax.toDouble())
+        put("dimWallpaperInDark", s.dimWallpaperInDark)
+        put("hideStatusBar", s.hideStatusBar)
+        put("glassWidgets", s.glassWidgets)
+        put("glassDock", JSONObject().apply {
+            put("enabled", s.glassDock.enabled)
+            put("style", s.glassDock.style.name)
+            put("opacity", s.glassDock.opacity.toDouble())
+            put("blurRadiusDp", s.glassDock.blurRadiusDp.toDouble())
+            put("cornerRadiusDp", s.glassDock.cornerRadiusDp.toDouble())
+            put("borderGlow", s.glassDock.borderGlow)
+            put("tintStrength", s.glassDock.tintStrength.toDouble())
+            put("refractionStrength", s.glassDock.refractionStrength.toDouble())
+        })
+    }
+
+    private suspend fun applySettingsJson(obj: JSONObject) {
+        updateSettings { cur ->
+            val g = obj.optJSONObject("glassDock")
+            cur.copy(
+                themeMode = runCatching { ThemeMode.valueOf(obj.optString("themeMode")) }.getOrDefault(cur.themeMode),
+                darkScheduleStartHour = obj.optInt("darkScheduleStartHour", cur.darkScheduleStartHour),
+                darkScheduleEndHour = obj.optInt("darkScheduleEndHour", cur.darkScheduleEndHour),
+                paletteSource = runCatching { PaletteSource.valueOf(obj.optString("paletteSource")) }.getOrDefault(cur.paletteSource),
+                paletteStyle = runCatching { PaletteStyle.valueOf(obj.optString("paletteStyle")) }.getOrDefault(cur.paletteStyle),
+                seedColorArgb = obj.optInt("seedColorArgb", cur.seedColorArgb),
+                iconShape = runCatching { IconShape.valueOf(obj.optString("iconShape")) }.getOrDefault(cur.iconShape),
+                iconThemeMode = runCatching { IconThemeMode.valueOf(obj.optString("iconThemeMode")) }.getOrDefault(cur.iconThemeMode),
+                iconScale = obj.optDouble("iconScale", cur.iconScale.toDouble()).toFloat(),
+                gridColumns = obj.optInt("gridColumns", cur.gridColumns),
+                gridRows = obj.optInt("gridRows", cur.gridRows),
+                drawerColumns = obj.optInt("drawerColumns", cur.drawerColumns),
+                homeMainPage = obj.optInt("homeMainPage", cur.homeMainPage),
+                lockHomeLayout = obj.optBoolean("lockHomeLayout", cur.lockHomeLayout),
+                showHomeLabels = obj.optBoolean("showHomeLabels", cur.showHomeLabels),
+                showDrawerLabels = obj.optBoolean("showDrawerLabels", cur.showDrawerLabels),
+                showAtAGlance = obj.optBoolean("showAtAGlance", cur.showAtAGlance),
+                homeHeaderStyle = runCatching { HomeHeaderStyle.valueOf(obj.optString("homeHeaderStyle")) }.getOrDefault(cur.homeHeaderStyle),
+                showWeatherInAtAGlance = obj.optBoolean("showWeatherInAtAGlance", cur.showWeatherInAtAGlance),
+                showMediaInHeader = obj.optBoolean("showMediaInHeader", cur.showMediaInHeader),
+                weatherCity = obj.optString("weatherCity", cur.weatherCity),
+                enableSmartFeedPage = obj.optBoolean("enableSmartFeedPage", cur.enableSmartFeedPage),
+                smartFeedShowMedia = obj.optBoolean("smartFeedShowMedia", cur.smartFeedShowMedia),
+                smartFeedShowControls = obj.optBoolean("smartFeedShowControls", cur.smartFeedShowControls),
+                smartFeedShowNote = obj.optBoolean("smartFeedShowNote", cur.smartFeedShowNote),
+                showSearchInDock = obj.optBoolean("showSearchInDock", cur.showSearchInDock),
+                showSuggestedAppsInDrawer = obj.optBoolean("showSuggestedAppsInDrawer", cur.showSuggestedAppsInDrawer),
+                showDrawerCategories = obj.optBoolean("showDrawerCategories", cur.showDrawerCategories),
+                swipeDownAction = runCatching { SwipeDownAction.valueOf(obj.optString("swipeDownAction")) }.getOrDefault(cur.swipeDownAction),
+                doubleTapToLock = obj.optBoolean("doubleTapToLock", cur.doubleTapToLock),
+                showNotificationDots = obj.optBoolean("showNotificationDots", cur.showNotificationDots),
+                folderPreviewStyle = runCatching { FolderPreviewStyle.valueOf(obj.optString("folderPreviewStyle")) }.getOrDefault(cur.folderPreviewStyle),
+                appAnimationStyle = runCatching { AppAnimationStyle.valueOf(obj.optString("appAnimationStyle")) }.getOrDefault(cur.appAnimationStyle),
+                animationSpeed = obj.optDouble("animationSpeed", cur.animationSpeed.toDouble()).toFloat(),
+                wallpaperZoomOnLaunch = obj.optBoolean("wallpaperZoomOnLaunch", cur.wallpaperZoomOnLaunch),
+                wallpaperParallax = obj.optDouble("wallpaperParallax", cur.wallpaperParallax.toDouble()).toFloat(),
+                dimWallpaperInDark = obj.optBoolean("dimWallpaperInDark", cur.dimWallpaperInDark),
+                hideStatusBar = obj.optBoolean("hideStatusBar", cur.hideStatusBar),
+                glassWidgets = obj.optBoolean("glassWidgets", cur.glassWidgets),
+                glassDock = if (g != null) cur.glassDock.copy(
+                    enabled = g.optBoolean("enabled", cur.glassDock.enabled),
+                    style = runCatching { GlassStyle.valueOf(g.optString("style")) }.getOrDefault(cur.glassDock.style),
+                    opacity = g.optDouble("opacity", cur.glassDock.opacity.toDouble()).toFloat(),
+                    blurRadiusDp = g.optDouble("blurRadiusDp", cur.glassDock.blurRadiusDp.toDouble()).toFloat(),
+                    cornerRadiusDp = g.optDouble("cornerRadiusDp", cur.glassDock.cornerRadiusDp.toDouble()).toFloat(),
+                    borderGlow = g.optBoolean("borderGlow", cur.glassDock.borderGlow),
+                    tintStrength = g.optDouble("tintStrength", cur.glassDock.tintStrength.toDouble()).toFloat(),
+                    refractionStrength = g.optDouble("refractionStrength", cur.glassDock.refractionStrength.toDouble()).toFloat()
+                ) else cur.glassDock
+            )
+        }
     }
 
     private fun saveLayoutInternal(layout: LauncherLayout) {
@@ -307,7 +555,6 @@ class LayoutStore(private val context: Context) {
             }
         }
 
-        // Clean Pixel-style Page 0: breathable top space for wallpaper, bottom row of essentials + folder
         var cursor = 0
         for (col in 0..3) {
             if (col == 3) {
@@ -338,7 +585,6 @@ class LayoutStore(private val context: Context) {
             }
         }
 
-        // Page 1: Analog Clock + Compact Calendar + remaining quick apps
         items += HomeItem.BuiltInWidget(
             id = UUID.randomUUID().toString(),
             page = 1,
@@ -368,6 +614,7 @@ class LayoutStore(private val context: Context) {
     private fun encodeLayout(layout: LauncherLayout): String {
         val root = JSONObject()
         root.put("pageCount", layout.pageCount)
+        root.put("smartFeedNote", layout.smartFeedNote)
 
         val dockArray = JSONArray()
         layout.dockKeys.forEach { dockArray.put(it) }
@@ -405,6 +652,13 @@ class LayoutStore(private val context: Context) {
                     obj.put("type", "app")
                     obj.put("componentKey", item.componentKey)
                 }
+                is HomeItem.PinnedShortcut -> {
+                    obj.put("type", "pinned_shortcut")
+                    obj.put("packageName", item.packageName)
+                    obj.put("shortcutId", item.shortcutId)
+                    obj.put("label", item.label)
+                    obj.put("iconPath", item.iconPath.orEmpty())
+                }
                 is HomeItem.FolderItem -> {
                     obj.put("type", "folder")
                     obj.put("title", item.title)
@@ -436,6 +690,7 @@ class LayoutStore(private val context: Context) {
     private fun decodeLayout(raw: String): LauncherLayout {
         val root = JSONObject(raw)
         val pageCount = root.optInt("pageCount", 2).coerceAtLeast(1)
+        val smartFeedNote = root.optString("smartFeedNote", "")
 
         val dockKeys = mutableListOf<String>()
         val dockArr = root.optJSONArray("dockKeys")
@@ -497,6 +752,15 @@ class LayoutStore(private val context: Context) {
                             items += HomeItem.AppShortcut(id, page, row, col, key)
                         }
                     }
+                    "pinned_shortcut" -> {
+                        val pkg = obj.optString("packageName")
+                        val scId = obj.optString("shortcutId")
+                        val label = obj.optString("label", scId)
+                        val iconPath = obj.optString("iconPath").takeIf { it.isNotBlank() }
+                        if (pkg.isNotBlank() && scId.isNotBlank()) {
+                            items += HomeItem.PinnedShortcut(id, page, row, col, pkg, scId, label, iconPath)
+                        }
+                    }
                     "folder" -> {
                         val title = obj.optString("title", "Папка")
                         val fArr = obj.optJSONArray("appKeys")
@@ -536,7 +800,8 @@ class LayoutStore(private val context: Context) {
             dockKeys = dockKeys,
             dockFolders = dockFolders,
             appLaunchCounts = launchCounts,
-            recentAppKeys = recentKeys
+            recentAppKeys = recentKeys,
+            smartFeedNote = smartFeedNote
         )
     }
 
@@ -554,5 +819,9 @@ class LayoutStore(private val context: Context) {
                 obj.keys().forEach { k -> put(k, obj.optString(k)) }
             }
         }.getOrDefault(emptyMap())
+    }
+
+    companion object {
+        val externalReloadTick = MutableStateFlow(0)
     }
 }

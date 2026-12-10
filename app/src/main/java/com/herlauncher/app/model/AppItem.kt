@@ -1,6 +1,7 @@
 package com.herlauncher.app.model
 
 import android.content.ComponentName
+import android.content.pm.ApplicationInfo
 import android.os.UserHandle
 
 /**
@@ -15,7 +16,8 @@ data class AppInfo(
     val userSerial: Long,
     val isWorkProfile: Boolean,
     val isSystemApp: Boolean,
-    val firstInstallTime: Long
+    val firstInstallTime: Long,
+    val category: Int = ApplicationInfo.CATEGORY_UNDEFINED
 ) {
     val componentName: ComponentName
         get() = ComponentName(packageName, className)

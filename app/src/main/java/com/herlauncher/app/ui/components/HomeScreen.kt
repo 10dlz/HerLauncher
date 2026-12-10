@@ -9,8 +9,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntOffsetAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -75,6 +77,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.herlauncher.app.data.DeviceHealthSnapshot
+import com.herlauncher.app.data.MediaPlaybackState
 import com.herlauncher.app.data.SystemWidgetController
 import com.herlauncher.app.data.WeatherState
 import com.herlauncher.app.icons.IconEngine
@@ -100,11 +104,16 @@ fun HomeScreen(
     settings: LauncherSettings,
     isDark: Boolean,
     weather: WeatherState?,
+    mediaState: MediaPlaybackState,
+    torchEnabled: Boolean,
+    torchAvailable: Boolean,
+    deviceSnapshot: DeviceHealthSnapshot,
     blurredBackdrop: ImageBitmap?,
     iconEngine: IconEngine,
     dragSession: DragSession?,
     activeDropTarget: DropTarget?,
     resizingItemId: String?,
+    goToHomePageTick: Int,
     onResizeWidget: (String, Int, Int) -> Unit,
     onFinishResize: () -> Unit,
     onRegisterGridBounds: (androidx.compose.ui.geometry.Rect) -> Unit,
@@ -118,8 +127,19 @@ fun HomeScreen(
     onDragCancel: () -> Unit,
     getDisplayLabel: (AppInfo) -> String,
     onLaunchApp: (AppInfo, View, Rect?) -> Unit,
+    onLaunchPinnedShortcut: (HomeItem.PinnedShortcut, Rect?) -> Unit,
+    onSwipeUpApp: (AppInfo) -> Unit,
     onOpenFolder: (HomeItem.FolderItem) -> Unit,
     onUpdateQuickNote: (String, String) -> Unit,
+    onUpdateSmartNote: (String) -> Unit,
+    onToggleTorch: () -> Unit,
+    onOpenInternet: () -> Unit,
+    onOpenBluetooth: () -> Unit,
+    onOpenVolume: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrev: () -> Unit,
+    onOpenPlayerApp: () -> Unit,
     onLongPressEmptySpace: () -> Unit,
     onDoubleTapEmptySpace: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -130,23 +150,44 @@ fun HomeScreen(
     onDragDrawerEnd: (Float) -> Unit,
     onSwipeDownAction: () -> Unit,
     currentPageChanged: (Int) -> Unit,
+    onScrollPositionChanged: (Float) -> Unit,
     screenWidthPx: Float,
     modifier: Modifier = Modifier
 ) {
     val isDragging = dragSession != null && dragSession.hasEnteredDrag
-    val totalPages = if (isDragging) (layout.pageCount + 1).coerceAtMost(6) else layout.pageCount.coerceAtLeast(1)
-    val pagerState = rememberPagerState(pageCount = { totalPages })
+    val smartOffset = if (settings.enableSmartFeedPage) 1 else 0
+    val desktopPageCount = if (isDragging) (layout.pageCount + 1).coerceAtMost(6) else layout.pageCount.coerceAtLeast(1)
+    val totalPages = smartOffset + desktopPageCount
+    val safeMainPage = settings.homeMainPage.coerceIn(0, (desktopPageCount - 1).coerceAtLeast(0))
 
-    LaunchedEffect(pagerState.currentPage) {
-        currentPageChanged(pagerState.currentPage)
+    val pagerState = rememberPagerState(
+        initialPage = (smartOffset + safeMainPage).coerceIn(0, totalPages - 1),
+        pageCount = { totalPages }
+    )
+
+    LaunchedEffect(pagerState.currentPage, smartOffset) {
+        currentPageChanged(pagerState.currentPage - smartOffset)
+    }
+
+    LaunchedEffect(pagerState.currentPage, pagerState.currentPageOffsetFraction, smartOffset) {
+        onScrollPositionChanged(pagerState.currentPage + pagerState.currentPageOffsetFraction - smartOffset)
+    }
+
+    LaunchedEffect(goToHomePageTick) {
+        if (goToHomePageTick > 0) {
+            val target = (smartOffset + safeMainPage).coerceIn(0, totalPages - 1)
+            if (pagerState.currentPage != target) {
+                pagerState.animateScrollToPage(target)
+            }
+        }
     }
 
     val pointerX = dragSession?.pointerRootOffset?.x
     val edgeThresholdPx = with(LocalDensity.current) { 46.dp.toPx() }
-    LaunchedEffect(isDragging, pointerX, pagerState.currentPage, totalPages) {
+    LaunchedEffect(isDragging, pointerX, pagerState.currentPage, totalPages, smartOffset) {
         if (!isDragging || pointerX == null) return@LaunchedEffect
         val cur = pagerState.currentPage
-        if (pointerX < edgeThresholdPx && cur > 0) {
+        if (pointerX < edgeThresholdPx && cur > smartOffset) {
             delay(520L)
             pagerState.animateScrollToPage(cur - 1)
         } else if (pointerX > screenWidthPx - edgeThresholdPx && cur < totalPages - 1) {
@@ -172,12 +213,13 @@ fun HomeScreen(
         else -> null
     }
     val hoveredDockSlot = (activeDropTarget as? DropTarget.DockSlot)?.index
+    val onDesktopPage = pagerState.currentPage >= smartOffset
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(settings.swipeDownAction, isDragging, resizingItemId) {
-                if (isDragging || resizingItemId != null) return@pointerInput
+            .pointerInput(settings.swipeDownAction, isDragging, resizingItemId, onDesktopPage) {
+                if (isDragging || resizingItemId != null || !onDesktopPage) return@pointerInput
                 var totalDragY = 0f
                 detectVerticalDragGestures(
                     onDragStart = { totalDragY = 0f },
@@ -203,121 +245,169 @@ fun HomeScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Top bar: At a Glance / Pixel Drag Action Bar / Widget Resize Bar
-            Box(modifier = Modifier.fillMaxWidth()) {
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = !isDragging && resizingItemId == null && settings.showAtAGlance,
-                    enter = fadeIn(),
-                    exit = fadeOut()
-                ) {
-                    Column {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        AtAGlanceWidget(
-                            weather = weather,
-                            showWeather = settings.showWeatherInAtAGlance,
-                            onWallpaperSurface = true
+            androidx.compose.animation.AnimatedVisibility(
+                visible = onDesktopPage || isDragging || resizingItemId != null,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !isDragging && resizingItemId == null && settings.showAtAGlance,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        Column {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            AtAGlanceWidget(
+                                weather = weather,
+                                showWeather = settings.showWeatherInAtAGlance,
+                                showMedia = settings.showMediaInHeader,
+                                mediaState = mediaState,
+                                headerStyle = settings.homeHeaderStyle,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onSkipNext = onSkipNext,
+                                onOpenPlayer = onOpenPlayerApp,
+                                onWallpaperSurface = true
+                            )
+                        }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isDragging,
+                        enter = slideInVertically { -it / 2 } + fadeIn(),
+                        exit = slideOutVertically { -it / 2 } + fadeOut()
+                    ) {
+                        TopDragActionBar(
+                            draggedApp = dragSession?.app,
+                            activeDropTarget = activeDropTarget,
+                            onBoundsChanged = onRegisterTopBarBounds
                         )
                     }
-                }
 
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = isDragging,
-                    enter = slideInVertically { -it / 2 } + fadeIn(),
-                    exit = slideOutVertically { -it / 2 } + fadeOut()
-                ) {
-                    TopDragActionBar(
-                        draggedApp = dragSession?.app,
-                        activeDropTarget = activeDropTarget,
-                        onBoundsChanged = onRegisterTopBarBounds
-                    )
-                }
-
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = resizingItemId != null && !isDragging,
-                    enter = slideInVertically { -it / 2 } + fadeIn(),
-                    exit = slideOutVertically { -it / 2 } + fadeOut()
-                ) {
-                    val item = layout.items.firstOrNull { it.id == resizingItemId }
-                    if (item != null) {
-                        WidgetResizeTopBar(
-                            spanX = item.spanX,
-                            spanY = item.spanY,
-                            maxCols = settings.gridColumns,
-                            maxRows = settings.gridRows,
-                            onChangeSize = { sx, sy -> onResizeWidget(item.id, sx, sy) },
-                            onDone = onFinishResize
-                        )
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = resizingItemId != null && !isDragging,
+                        enter = slideInVertically { -it / 2 } + fadeIn(),
+                        exit = slideOutVertically { -it / 2 } + fadeOut()
+                    ) {
+                        val item = layout.items.firstOrNull { it.id == resizingItemId }
+                        if (item != null) {
+                            WidgetResizeTopBar(
+                                spanX = item.spanX,
+                                spanY = item.spanY,
+                                maxCols = settings.gridColumns,
+                                maxRows = settings.gridRows,
+                                onChangeSize = { sx, sy -> onResizeWidget(item.id, sx, sy) },
+                                onDone = onFinishResize
+                            )
+                        }
                     }
                 }
             }
 
-            // Multi-page Desktop Grid
+            // Smart Feed (-1) + Desktop Pages
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = !isDragging && resizingItemId == null,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-            ) { pageIndex ->
-                val pageOffset = ((pagerState.currentPage - pageIndex) + pagerState.currentPageOffsetFraction)
-                    .absoluteValue.coerceIn(0f, 1f)
-                val pageScale = lerp(0.93f, 1f, 1f - pageOffset)
-                val pageAlpha = lerp(0.55f, 1f, 1f - pageOffset)
+            ) { pagerIndex ->
+                if (settings.enableSmartFeedPage && pagerIndex == 0) {
+                    SmartFeedPage(
+                        layout = layout,
+                        appMap = appMap,
+                        notificationBadges = notificationBadges,
+                        settings = settings,
+                        isDark = isDark,
+                        weather = weather,
+                        mediaState = mediaState,
+                        torchEnabled = torchEnabled,
+                        torchAvailable = torchAvailable,
+                        deviceSnapshot = deviceSnapshot,
+                        iconEngine = iconEngine,
+                        getDisplayLabel = getDisplayLabel,
+                        onToggleTorch = onToggleTorch,
+                        onOpenInternet = onOpenInternet,
+                        onOpenBluetooth = onOpenBluetooth,
+                        onOpenVolume = onOpenVolume,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSkipNext = onSkipNext,
+                        onSkipPrev = onSkipPrev,
+                        onOpenPlayerApp = onOpenPlayerApp,
+                        onUpdateSmartNote = onUpdateSmartNote,
+                        onLaunchApp = onLaunchApp,
+                        onOpenStyle = onOpenStyle,
+                        onOpenSettings = onOpenSettings
+                    )
+                } else {
+                    val homePageIndex = pagerIndex - smartOffset
+                    val pageOffset = ((pagerState.currentPage - pagerIndex) + pagerState.currentPageOffsetFraction)
+                        .absoluteValue.coerceIn(0f, 1f)
+                    val pageScale = lerp(0.93f, 1f, 1f - pageOffset)
+                    val pageAlpha = lerp(0.55f, 1f, 1f - pageOffset)
 
-                val pageItems = remember(layout.items, pageIndex) {
-                    layout.items.filter { it.page == pageIndex }
+                    val pageItems = remember(layout.items, homePageIndex) {
+                        layout.items.filter { it.page == homePageIndex }
+                    }
+
+                    val hoverCell = when {
+                        activeDropTarget is DropTarget.HomeCell && activeDropTarget.page == homePageIndex ->
+                            activeDropTarget.row to activeDropTarget.col
+                        else -> null
+                    }
+                    val mergeTargetId = if (activeDropTarget is DropTarget.MergeIntoFolder && activeDropTarget.page == homePageIndex) {
+                        activeDropTarget.targetItemId
+                    } else null
+                    val folderDropTargetId = if (activeDropTarget is DropTarget.AddToFolder && activeDropTarget.page == homePageIndex) {
+                        activeDropTarget.folderId
+                    } else null
+
+                    HomeGridPage(
+                        items = pageItems,
+                        cols = settings.gridColumns,
+                        rows = settings.gridRows,
+                        appMap = appMap,
+                        notificationBadges = notificationBadges,
+                        systemWidgetController = systemWidgetController,
+                        iconEngine = iconEngine,
+                        settings = settings,
+                        isDark = isDark,
+                        draggedHomeId = if (isDragging) draggedHomeId else null,
+                        resizingItemId = resizingItemId,
+                        hoverCell = hoverCell,
+                        mergeTargetId = mergeTargetId,
+                        folderDropTargetId = folderDropTargetId,
+                        onGridPositioned = { if (pagerIndex == pagerState.currentPage) onRegisterGridBounds(it) },
+                        getDisplayLabel = getDisplayLabel,
+                        onLaunchApp = onLaunchApp,
+                        onLaunchPinnedShortcut = onLaunchPinnedShortcut,
+                        onSwipeUpApp = onSwipeUpApp,
+                        onDragStartItem = onDragStartHomeItem,
+                        onDrag = onDragDelta,
+                        onDragEnd = onDragEnd,
+                        onDragCancel = onDragCancel,
+                        onOpenFolder = onOpenFolder,
+                        onUpdateQuickNote = onUpdateQuickNote,
+                        onTapEmpty = { if (resizingItemId != null) onFinishResize() },
+                        onDoubleTapEmpty = onDoubleTapEmptySpace,
+                        onLongPressEmpty = onLongPressEmptySpace,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = pageScale
+                                scaleY = pageScale
+                                alpha = pageAlpha
+                            }
+                    )
                 }
-
-                val hoverCell = when {
-                    activeDropTarget is DropTarget.HomeCell && activeDropTarget.page == pageIndex ->
-                        activeDropTarget.row to activeDropTarget.col
-                    else -> null
-                }
-                val mergeTargetId = if (activeDropTarget is DropTarget.MergeIntoFolder && activeDropTarget.page == pageIndex) {
-                    activeDropTarget.targetItemId
-                } else null
-                val folderDropTargetId = if (activeDropTarget is DropTarget.AddToFolder && activeDropTarget.page == pageIndex) {
-                    activeDropTarget.folderId
-                } else null
-
-                HomeGridPage(
-                    items = pageItems,
-                    cols = settings.gridColumns,
-                    rows = settings.gridRows,
-                    appMap = appMap,
-                    notificationBadges = notificationBadges,
-                    systemWidgetController = systemWidgetController,
-                    iconEngine = iconEngine,
-                    settings = settings,
-                    isDark = isDark,
-                    draggedHomeId = if (isDragging) draggedHomeId else null,
-                    resizingItemId = resizingItemId,
-                    hoverCell = hoverCell,
-                    mergeTargetId = mergeTargetId,
-                    folderDropTargetId = folderDropTargetId,
-                    onGridPositioned = { if (pageIndex == pagerState.currentPage) onRegisterGridBounds(it) },
-                    getDisplayLabel = getDisplayLabel,
-                    onLaunchApp = onLaunchApp,
-                    onDragStartItem = onDragStartHomeItem,
-                    onDrag = onDragDelta,
-                    onDragEnd = onDragEnd,
-                    onDragCancel = onDragCancel,
-                    onOpenFolder = onOpenFolder,
-                    onUpdateQuickNote = onUpdateQuickNote,
-                    onTapEmpty = { if (resizingItemId != null) onFinishResize() },
-                    onDoubleTapEmpty = onDoubleTapEmptySpace,
-                    onLongPressEmpty = onLongPressEmptySpace,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = pageScale
-                            scaleY = pageScale
-                            alpha = pageAlpha
-                        }
-                )
             }
 
-            // Animated Page Dots
-            if (totalPages > 1) {
+            // Animated Page Dots (shows home indicator for main page when > 1 desktop page)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = onDesktopPage && totalPages > 1,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -325,10 +415,15 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    repeat(totalPages) { idx ->
-                        val active = idx == pagerState.currentPage
+                    repeat(desktopPageCount) { idx ->
+                        val active = idx == (pagerState.currentPage - smartOffset)
+                        val isMain = idx == safeMainPage
                         val width by animateDpAsState(
-                            targetValue = if (active) 20.dp else 7.dp,
+                            targetValue = when {
+                                active -> 20.dp
+                                isMain -> 10.dp
+                                else -> 7.dp
+                            },
                             animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
                             label = "page_dot_w"
                         )
@@ -340,7 +435,7 @@ fun HomeScreen(
                                 .clip(CircleShape)
                                 .background(
                                     if (active) MaterialTheme.colorScheme.primary
-                                    else Color.White.copy(alpha = 0.45f)
+                                    else Color.White.copy(alpha = if (isMain) 0.72f else 0.40f)
                                 )
                         )
                     }
@@ -348,30 +443,37 @@ fun HomeScreen(
             }
 
             // Frosted / Liquid Glass Bottom Dock
-            GlassBottomDock(
-                dockEntries = dockEntries,
-                appMap = appMap,
-                notificationBadges = notificationBadges,
-                settings = settings,
-                isDark = isDark,
-                blurredBackdrop = blurredBackdrop,
-                iconEngine = iconEngine,
-                draggedDockIndex = if (isDragging) draggedDockIdx else null,
-                hoveredDockSlot = hoveredDockSlot,
-                onDockRowPositioned = onRegisterDockBounds,
-                getDisplayLabel = getDisplayLabel,
-                onLaunchApp = onLaunchApp,
-                onOpenFolder = onOpenFolder,
-                onDockDragStartApp = onDragStartDockApp,
-                onDockDragStartFolder = onDragStartDockFolder,
-                onDockDrag = onDragDelta,
-                onDockDragEnd = onDragEnd,
-                onDockDragCancel = onDragCancel,
-                onOpenSearch = onOpenSearch,
-                onVoiceSearch = onVoiceSearch,
-                onOpenStyle = onOpenStyle,
-                onOpenSettings = onOpenSettings
-            )
+            androidx.compose.animation.AnimatedVisibility(
+                visible = onDesktopPage || isDragging,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                GlassBottomDock(
+                    dockEntries = dockEntries,
+                    appMap = appMap,
+                    notificationBadges = notificationBadges,
+                    settings = settings,
+                    isDark = isDark,
+                    blurredBackdrop = blurredBackdrop,
+                    iconEngine = iconEngine,
+                    draggedDockIndex = if (isDragging) draggedDockIdx else null,
+                    hoveredDockSlot = hoveredDockSlot,
+                    onDockRowPositioned = onRegisterDockBounds,
+                    getDisplayLabel = getDisplayLabel,
+                    onLaunchApp = onLaunchApp,
+                    onSwipeUpApp = onSwipeUpApp,
+                    onOpenFolder = onOpenFolder,
+                    onDockDragStartApp = onDragStartDockApp,
+                    onDockDragStartFolder = onDragStartDockFolder,
+                    onDockDrag = onDragDelta,
+                    onDockDragEnd = onDragEnd,
+                    onDockDragCancel = onDragCancel,
+                    onOpenSearch = onOpenSearch,
+                    onVoiceSearch = onVoiceSearch,
+                    onOpenStyle = onOpenStyle,
+                    onOpenSettings = onOpenSettings
+                )
+            }
         }
     }
 }
@@ -571,6 +673,8 @@ private fun HomeGridPage(
     onGridPositioned: (androidx.compose.ui.geometry.Rect) -> Unit,
     getDisplayLabel: (AppInfo) -> String,
     onLaunchApp: (AppInfo, View, Rect?) -> Unit,
+    onLaunchPinnedShortcut: (HomeItem.PinnedShortcut, Rect?) -> Unit,
+    onSwipeUpApp: (AppInfo) -> Unit,
     onDragStartItem: (HomeItem, AppInfo?, Offset) -> Unit,
     onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
@@ -672,6 +776,7 @@ private fun HomeGridPage(
                         is HomeItem.AppShortcut -> {
                             val app = appMap[item.componentKey]
                             if (app != null) {
+                                val hasSwipeUp = settings.customSwipeUpByKey.containsKey(app.key)
                                 AppIconTile(
                                     app = app,
                                     displayLabel = getDisplayLabel(app),
@@ -684,12 +789,26 @@ private fun HomeGridPage(
                                     isFolderMergeTarget = item.id == mergeTargetId,
                                     hasNotificationDot = notificationBadges.containsKey(app.packageName),
                                     onLaunch = { view, rect -> onLaunchApp(app, view, rect) },
+                                    onSwipeUp = if (hasSwipeUp) { { onSwipeUpApp(app) } } else null,
                                     onDragStart = { offset -> onDragStartItem(item, app, offset) },
                                     onDrag = onDrag,
                                     onDragEnd = onDragEnd,
                                     onDragCancel = onDragCancel
                                 )
                             }
+                        }
+                        is HomeItem.PinnedShortcut -> {
+                            PinnedShortcutTile(
+                                shortcut = item,
+                                settings = settings,
+                                showLabel = settings.showHomeLabels,
+                                isHiddenForDrag = isHiddenForDrag,
+                                onLaunch = { rect -> onLaunchPinnedShortcut(item, rect) },
+                                onDragStart = { offset -> onDragStartItem(item, null, offset) },
+                                onDrag = onDrag,
+                                onDragEnd = onDragEnd,
+                                onDragCancel = onDragCancel
+                            )
                         }
                         is HomeItem.FolderItem -> {
                             val folderHasBadge = item.appKeys.any { key ->
@@ -716,6 +835,8 @@ private fun HomeGridPage(
                         is HomeItem.BuiltInWidget -> {
                             MaterialYouWidgetCard(
                                 widget = item,
+                                useGlassSurface = settings.glassWidgets,
+                                isDark = isDark,
                                 isHiddenForDrag = isHiddenForDrag,
                                 onDragStart = { offset -> onDragStartItem(item, null, offset) },
                                 onDrag = onDrag,

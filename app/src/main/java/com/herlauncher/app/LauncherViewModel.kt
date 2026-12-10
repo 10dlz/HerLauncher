@@ -18,9 +18,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
 import com.herlauncher.app.data.AppRepository
+import com.herlauncher.app.data.DeviceHealthSnapshot
+import com.herlauncher.app.data.DeviceToolsController
 import com.herlauncher.app.data.HerStoreUpdateInfo
 import com.herlauncher.app.data.IconPackRepository
 import com.herlauncher.app.data.LayoutStore
+import com.herlauncher.app.data.MediaControllerManager
+import com.herlauncher.app.data.MediaPlaybackState
 import com.herlauncher.app.data.SystemWidgetController
 import com.herlauncher.app.data.SystemWidgetProviderEntry
 import com.herlauncher.app.data.UpdateChecker
@@ -35,6 +39,7 @@ import com.herlauncher.app.model.BuiltInWidgetType
 import com.herlauncher.app.model.FolderPreviewStyle
 import com.herlauncher.app.model.GlassDockSettings
 import com.herlauncher.app.model.GlassStyle
+import com.herlauncher.app.model.HomeHeaderStyle
 import com.herlauncher.app.model.HomeItem
 import com.herlauncher.app.model.IconPackInfo
 import com.herlauncher.app.model.IconShape
@@ -59,12 +64,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.UUID
 
 sealed interface UpdateCheckUiState {
     data object Idle : UpdateCheckUiState
     data object Checking : UpdateCheckUiState
     data class Ready(val info: HerStoreUpdateInfo) : UpdateCheckUiState
+    data class Downloading(val info: HerStoreUpdateInfo, val progress: Float) : UpdateCheckUiState
+    data class ReadyToInstall(val info: HerStoreUpdateInfo, val apkFile: File) : UpdateCheckUiState
     data class Error(val message: String) : UpdateCheckUiState
 }
 
@@ -75,12 +83,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val iconPackRepository = IconPackRepository(context)
     val iconEngine = IconEngine(context, iconPackRepository)
     val systemWidgetController = SystemWidgetController(context)
+    val mediaControllerManager = MediaControllerManager(context)
+    val deviceToolsController = DeviceToolsController(context)
     private val layoutStore = LayoutStore(context)
     private val wallpaperHelper = WallpaperHelper(context)
     private val weatherRepository = WeatherRepository()
     private val updateChecker = UpdateChecker()
 
     val notificationBadges: StateFlow<Map<String, AppNotificationBadge>> = HerNotificationListenerService.badges
+    val mediaState: StateFlow<MediaPlaybackState> = mediaControllerManager.state
+    val torchEnabled: StateFlow<Boolean> = deviceToolsController.torchEnabled
+    val torchAvailable: StateFlow<Boolean> = deviceToolsController.torchAvailable
+
+    private val _deviceSnapshot = MutableStateFlow(DeviceHealthSnapshot())
+    val deviceSnapshot: StateFlow<DeviceHealthSnapshot> = _deviceSnapshot.asStateFlow()
 
     private val _installedSystemWidgets = MutableStateFlow<List<SystemWidgetProviderEntry>>(emptyList())
     val installedSystemWidgets: StateFlow<List<SystemWidgetProviderEntry>> = _installedSystemWidgets.asStateFlow()
@@ -148,8 +164,24 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
+        viewModelScope.launch {
+            LayoutStore.externalReloadTick.collect { tick ->
+                if (tick > 0) {
+                    layoutStore.reloadLayoutFromDisk()?.let { _layout.value = it }
+                }
+            }
+        }
+        mediaControllerManager.start()
+        refreshDeviceSnapshot()
         refreshIconPacks()
         refreshDefaultHomeStatus()
+    }
+
+    fun refreshDeviceSnapshot() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _deviceSnapshot.value = deviceToolsController.readDeviceSnapshot()
+        }
+        mediaControllerManager.refreshSessions()
     }
 
     fun refreshDefaultHomeStatus() {
@@ -337,12 +369,47 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun downloadAndInstallUpdate(info: HerStoreUpdateInfo) {
+        viewModelScope.launch {
+            _updateState.value = UpdateCheckUiState.Downloading(info, 0f)
+            val res = updateChecker.downloadAndVerifyApk(context, info) { progress ->
+                _updateState.value = UpdateCheckUiState.Downloading(info, progress)
+            }
+            res.fold(
+                onSuccess = { apkFile ->
+                    _updateState.value = UpdateCheckUiState.ReadyToInstall(info, apkFile)
+                    updateChecker.launchApkInstaller(context, apkFile)
+                },
+                onFailure = { err ->
+                    _updateState.value = UpdateCheckUiState.Error(err.message ?: "Ошибка загрузки обновления")
+                }
+            )
+        }
+    }
+
+    fun installDownloadedUpdate(apkFile: File) {
+        updateChecker.launchApkInstaller(context, apkFile)
+    }
+
     fun lockScreen(): Boolean = HerLockAccessibilityService.lockScreen()
 
     fun getAppShortcuts(app: AppInfo): List<AppShortcutOption> = appRepository.getAppShortcuts(app)
 
     fun launchShortcut(option: AppShortcutOption) {
         appRepository.launchShortcut(option)
+    }
+
+    fun launchPinnedShortcut(shortcut: HomeItem.PinnedShortcut, bounds: Rect?) {
+        appRepository.launchPinnedShortcut(shortcut.packageName, shortcut.shortcutId, bounds)
+    }
+
+    fun updateSmartFeedNote(text: String) {
+        viewModelScope.launch {
+            val current = _layout.value
+            val updated = current.copy(smartFeedNote = text)
+            _layout.value = updated
+            layoutStore.saveLayout(updated)
+        }
     }
 
     fun openAppInfo(app: AppInfo) = appRepository.openAppInfo(app)
@@ -496,6 +563,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private fun relocateItem(item: HomeItem, page: Int, row: Int, col: Int): HomeItem = when (item) {
         is HomeItem.AppShortcut -> item.copy(page = page, row = row, col = col)
+        is HomeItem.PinnedShortcut -> item.copy(page = page, row = row, col = col)
         is HomeItem.FolderItem -> item.copy(page = page, row = row, col = col)
         is HomeItem.BuiltInWidget -> item.copy(page = page, row = row, col = col)
         is HomeItem.SystemWidget -> item.copy(page = page, row = row, col = col)
@@ -1078,6 +1146,30 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun canRemovePage(pageIndex: Int): Boolean {
+        val cur = _layout.value
+        if (cur.pageCount <= 1 || pageIndex !in 0 until cur.pageCount) return false
+        return cur.items.none { it.page == pageIndex }
+    }
+
+    fun removeEmptyPage(pageIndex: Int) {
+        viewModelScope.launch {
+            val cur = _layout.value
+            if (!canRemovePage(pageIndex)) return@launch
+            val shiftedItems = cur.items.map { item ->
+                if (item.page > pageIndex) relocateItem(item, item.page - 1, item.row, item.col) else item
+            }
+            val newPageCount = (cur.pageCount - 1).coerceAtLeast(1)
+            val updated = cur.copy(pageCount = newPageCount, items = shiftedItems)
+            _layout.value = updated
+            layoutStore.saveLayout(updated)
+            val curMain = settings.value.homeMainPage
+            if (curMain >= newPageCount || curMain > pageIndex) {
+                setHomeMainPage((curMain - 1).coerceIn(0, newPageCount - 1))
+            }
+        }
+    }
+
     fun resetHomeLayout() {
         viewModelScope.launch {
             _layout.value = layoutStore.resetLayout(allApps.value)
@@ -1085,6 +1177,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun exportLayoutJson(): String = layoutStore.exportLayoutJson()
+
+    fun exportFullBackupJson(onReady: (String) -> Unit) {
+        viewModelScope.launch {
+            onReady(layoutStore.exportFullBackupJson())
+        }
+    }
 
     fun importLayoutJson(json: String, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
@@ -1138,6 +1236,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     val (r, c) = free ?: (0 to 0)
                     adjusted += when (item) {
                         is HomeItem.AppShortcut -> item.copy(page = targetPage, row = r, col = c)
+                        is HomeItem.PinnedShortcut -> item.copy(page = targetPage, row = r, col = c)
                         is HomeItem.FolderItem -> item.copy(page = targetPage, row = r, col = c)
                         is HomeItem.BuiltInWidget -> item.copy(page = targetPage, row = r, col = c, spanX = safeSpanX, spanY = safeSpanY)
                         is HomeItem.SystemWidget -> item.copy(page = targetPage, row = r, col = c, spanX = safeSpanX, spanY = safeSpanY)
@@ -1170,9 +1269,37 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setAppAnimationStyle(style: AppAnimationStyle) = updatePrefs { it.copy(appAnimationStyle = style) }
     fun setAnimationSpeed(speed: Float) = updatePrefs { it.copy(animationSpeed = speed.coerceIn(0.5f, 1.6f)) }
     fun setWallpaperZoomOnLaunch(enabled: Boolean) = updatePrefs { it.copy(wallpaperZoomOnLaunch = enabled) }
+    fun setWallpaperParallax(value: Float) = updatePrefs { it.copy(wallpaperParallax = value.coerceIn(0f, 1f)) }
     fun setDimWallpaperInDark(enabled: Boolean) = updatePrefs { it.copy(dimWallpaperInDark = enabled) }
     fun setHideStatusBar(hide: Boolean) = updatePrefs { it.copy(hideStatusBar = hide) }
+    fun setGlassWidgets(enabled: Boolean) = updatePrefs { it.copy(glassWidgets = enabled) }
     fun setDrawerColumns(cols: Int) = updatePrefs { it.copy(drawerColumns = cols.coerceIn(4, 5)) }
+    fun setDarkScheduleHours(start: Int, end: Int) = updatePrefs {
+        it.copy(darkScheduleStartHour = start.coerceIn(0, 23), darkScheduleEndHour = end.coerceIn(0, 23))
+    }
+    fun setHomeMainPage(page: Int) = updatePrefs { it.copy(homeMainPage = page.coerceAtLeast(0)) }
+    fun setLockHomeLayout(locked: Boolean) = updatePrefs { it.copy(lockHomeLayout = locked) }
+    fun setHomeHeaderStyle(style: HomeHeaderStyle) = updatePrefs { it.copy(homeHeaderStyle = style) }
+    fun setShowMediaInHeader(show: Boolean) = updatePrefs { it.copy(showMediaInHeader = show) }
+    fun setEnableSmartFeedPage(enabled: Boolean) = updatePrefs { it.copy(enableSmartFeedPage = enabled) }
+    fun setSmartFeedShowMedia(show: Boolean) = updatePrefs { it.copy(smartFeedShowMedia = show) }
+    fun setSmartFeedShowControls(show: Boolean) = updatePrefs { it.copy(smartFeedShowControls = show) }
+    fun setSmartFeedShowNote(show: Boolean) = updatePrefs { it.copy(smartFeedShowNote = show) }
+    fun setShowDrawerCategories(show: Boolean) = updatePrefs { it.copy(showDrawerCategories = show) }
+    fun setHideHiddenTabCompletely(hide: Boolean) = updatePrefs { it.copy(hideHiddenTabCompletely = hide) }
+    fun setLockHiddenWithBiometrics(lock: Boolean) = updatePrefs { it.copy(lockHiddenWithBiometrics = lock) }
+    fun setSearchContactsEnabled(enabled: Boolean) = updatePrefs { it.copy(searchContactsEnabled = enabled) }
+    fun setSearchSettingsEnabled(enabled: Boolean) = updatePrefs { it.copy(searchSettingsEnabled = enabled) }
+    fun setEnterLaunchesFirstResult(enabled: Boolean) = updatePrefs { it.copy(enterLaunchesFirstResult = enabled) }
+    fun setHideKeyboardOnScroll(enabled: Boolean) = updatePrefs { it.copy(hideKeyboardOnScroll = enabled) }
+
+    fun setCustomSwipeUpApp(appKey: String, targetKey: String?) {
+        updatePrefs { prefs ->
+            val next = prefs.customSwipeUpByKey.toMutableMap()
+            if (targetKey.isNullOrBlank()) next.remove(appKey) else next[appKey] = targetKey
+            prefs.copy(customSwipeUpByKey = next)
+        }
+    }
 
     fun applyStylePreset(preset: StylePreset) {
         updatePrefs { current ->
@@ -1377,5 +1504,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     override fun onCleared() {
         super.onCleared()
         appRepository.dispose()
+        mediaControllerManager.dispose()
+        deviceToolsController.dispose()
     }
 }

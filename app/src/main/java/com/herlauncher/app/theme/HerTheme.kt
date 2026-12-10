@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Calendar
 import com.herlauncher.app.model.LauncherSettings
 import com.herlauncher.app.model.ThemeMode
 
@@ -89,10 +90,22 @@ private val PixelTypography = Typography(
 )
 
 @Composable
-fun resolveIsDark(themeMode: ThemeMode): Boolean = when (themeMode) {
+fun resolveIsDark(
+    themeMode: ThemeMode,
+    darkStartHour: Int = 21,
+    darkEndHour: Int = 7
+): Boolean = when (themeMode) {
     ThemeMode.SYSTEM -> isSystemInDarkTheme()
     ThemeMode.LIGHT -> false
     ThemeMode.DARK -> true
+    ThemeMode.SCHEDULE -> {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        if (darkStartHour > darkEndHour) {
+            hour >= darkStartHour || hour < darkEndHour
+        } else {
+            hour in darkStartHour until darkEndHour
+        }
+    }
 }
 
 @Composable
@@ -102,7 +115,11 @@ fun HerLauncherTheme(
     content: @Composable (colorScheme: ColorScheme, isDark: Boolean) -> Unit
 ) {
     val context = LocalContext.current
-    val isDark = resolveIsDark(settings.themeMode)
+    val isDark = resolveIsDark(
+        themeMode = settings.themeMode,
+        darkStartHour = settings.darkScheduleStartHour,
+        darkEndHour = settings.darkScheduleEndHour
+    )
     val targetScheme = MonetColorEngine.buildColorScheme(
         context = context,
         seedArgb = effectiveSeedArgb,

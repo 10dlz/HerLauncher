@@ -1,10 +1,14 @@
 package com.herlauncher.app.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -57,6 +61,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -86,10 +91,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.herlauncher.app.UpdateCheckUiState
+import com.herlauncher.app.data.BiometricAuthHelper
+import com.herlauncher.app.data.HerStoreUpdateInfo
 import com.herlauncher.app.model.AppAnimationStyle
 import com.herlauncher.app.model.AppInfo
 import com.herlauncher.app.model.FolderPreviewStyle
 import com.herlauncher.app.model.GlassDockSettings
+import com.herlauncher.app.model.HomeHeaderStyle
 import com.herlauncher.app.model.IconPackInfo
 import com.herlauncher.app.model.IconShape
 import com.herlauncher.app.model.IconThemeMode
@@ -103,6 +111,7 @@ import com.herlauncher.app.service.HerLockAccessibilityService
 import com.herlauncher.app.service.HerNotificationListenerService
 import com.herlauncher.app.theme.MonetColorEngine
 import kotlinx.coroutines.launch
+import java.io.File
 
 enum class SettingsPage {
     MAIN,
@@ -123,6 +132,7 @@ fun SettingsScreen(
     isDark: Boolean,
     isDefaultHome: Boolean,
     appVersionName: String,
+    pageCount: Int,
     updateState: UpdateCheckUiState,
     allApps: List<AppInfo>,
     iconPacks: List<IconPackInfo>,
@@ -135,6 +145,7 @@ fun SettingsScreen(
     onRefreshIconPacks: () -> Unit,
     onApplyPreset: (StylePreset) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
+    onSetDarkScheduleHours: (Int, Int) -> Unit,
     onSetPaletteSource: (PaletteSource) -> Unit,
     onSetPaletteStyle: (PaletteStyle) -> Unit,
     onSetSeedColor: (Int) -> Unit,
@@ -145,29 +156,48 @@ fun SettingsScreen(
     onSetActiveIconPack: (String?) -> Unit,
     onSetGridSize: (Int, Int) -> Unit,
     onSetDrawerColumns: (Int) -> Unit,
+    onSetHomeMainPage: (Int) -> Unit,
+    onSetLockHomeLayout: (Boolean) -> Unit,
     onSetShowHomeLabels: (Boolean) -> Unit,
     onSetShowDrawerLabels: (Boolean) -> Unit,
     onSetShowAtAGlance: (Boolean) -> Unit,
+    onSetHomeHeaderStyle: (HomeHeaderStyle) -> Unit,
     onSetShowWeather: (Boolean) -> Unit,
+    onSetShowMediaInHeader: (Boolean) -> Unit,
     onSetWeatherCity: (String) -> Unit,
+    onSetEnableSmartFeedPage: (Boolean) -> Unit,
+    onSetSmartFeedShowMedia: (Boolean) -> Unit,
+    onSetSmartFeedShowControls: (Boolean) -> Unit,
+    onSetSmartFeedShowNote: (Boolean) -> Unit,
     onSetShowSearchInDock: (Boolean) -> Unit,
     onSetShowSuggestedApps: (Boolean) -> Unit,
+    onSetShowDrawerCategories: (Boolean) -> Unit,
+    onSetHideHiddenTabCompletely: (Boolean) -> Unit,
+    onSetLockHiddenWithBiometrics: (Boolean) -> Unit,
+    onSetSearchContactsEnabled: (Boolean) -> Unit,
+    onSetSearchSettingsEnabled: (Boolean) -> Unit,
+    onSetEnterLaunchesFirstResult: (Boolean) -> Unit,
+    onSetHideKeyboardOnScroll: (Boolean) -> Unit,
     onSetSwipeDownAction: (SwipeDownAction) -> Unit,
     onSetDoubleTapToLock: (Boolean) -> Unit,
     onSetShowNotificationDots: (Boolean) -> Unit,
     onSetAppAnimationStyle: (AppAnimationStyle) -> Unit,
     onSetAnimationSpeed: (Float) -> Unit,
     onSetWallpaperZoomOnLaunch: (Boolean) -> Unit,
+    onSetWallpaperParallax: (Float) -> Unit,
     onSetDimWallpaperInDark: (Boolean) -> Unit,
     onSetHideStatusBar: (Boolean) -> Unit,
+    onSetGlassWidgets: (Boolean) -> Unit,
     onUpdateGlass: ((GlassDockSettings) -> GlassDockSettings) -> Unit,
     onPickWallpaper: (Uri, Boolean) -> Unit,
     onClearCustomWallpaperBg: () -> Unit,
     onToggleHiddenApp: (String) -> Unit,
-    onExportBackup: () -> String,
+    onExportFullBackup: ((String) -> Unit) -> Unit,
     onImportBackup: (String, (Boolean) -> Unit) -> Unit,
     onResetLayout: () -> Unit,
     onCheckUpdate: () -> Unit,
+    onDownloadAndInstallUpdate: (HerStoreUpdateInfo) -> Unit,
+    onInstallDownloadedUpdate: (File) -> Unit,
     onOpenWidgetsSheet: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -205,6 +235,7 @@ fun SettingsScreen(
                 },
                 onApplyPreset = onApplyPreset,
                 onSetThemeMode = onSetThemeMode,
+                onSetDarkScheduleHours = onSetDarkScheduleHours,
                 onSetPaletteSource = onSetPaletteSource,
                 onSetPaletteStyle = onSetPaletteStyle,
                 onSetSeedColor = onSetSeedColor,
@@ -215,6 +246,8 @@ fun SettingsScreen(
                 onSetGridSize = onSetGridSize,
                 onSetDrawerColumns = onSetDrawerColumns,
                 onUpdateGlass = onUpdateGlass,
+                onSetGlassWidgets = onSetGlassWidgets,
+                onSetWallpaperParallax = onSetWallpaperParallax,
                 onPickWallpaper = onPickWallpaper,
                 onClearCustomWallpaperBg = onClearCustomWallpaperBg
             )
@@ -229,10 +262,19 @@ fun SettingsScreen(
 
             SettingsPage.HOME_GESTURES -> HomeAndGesturesSubscreen(
                 settings = settings,
+                pageCount = pageCount,
                 onBack = { currentPage = SettingsPage.MAIN },
+                onSetHomeMainPage = onSetHomeMainPage,
+                onSetLockHomeLayout = onSetLockHomeLayout,
                 onSetShowAtAGlance = onSetShowAtAGlance,
+                onSetHomeHeaderStyle = onSetHomeHeaderStyle,
                 onSetShowWeather = onSetShowWeather,
+                onSetShowMediaInHeader = onSetShowMediaInHeader,
                 onSetWeatherCity = onSetWeatherCity,
+                onSetEnableSmartFeedPage = onSetEnableSmartFeedPage,
+                onSetSmartFeedShowMedia = onSetSmartFeedShowMedia,
+                onSetSmartFeedShowControls = onSetSmartFeedShowControls,
+                onSetSmartFeedShowNote = onSetSmartFeedShowNote,
                 onSetShowSearchInDock = onSetShowSearchInDock,
                 onSetShowHomeLabels = onSetShowHomeLabels,
                 onSetSwipeDownAction = onSetSwipeDownAction,
@@ -268,12 +310,19 @@ fun SettingsScreen(
                 onSetShowSuggestedApps = onSetShowSuggestedApps,
                 onSetShowDrawerLabels = onSetShowDrawerLabels,
                 onSetDrawerColumns = onSetDrawerColumns,
+                onSetShowDrawerCategories = onSetShowDrawerCategories,
+                onSetHideHiddenTabCompletely = onSetHideHiddenTabCompletely,
+                onSetLockHiddenWithBiometrics = onSetLockHiddenWithBiometrics,
+                onSetSearchContactsEnabled = onSetSearchContactsEnabled,
+                onSetSearchSettingsEnabled = onSetSearchSettingsEnabled,
+                onSetEnterLaunchesFirstResult = onSetEnterLaunchesFirstResult,
+                onSetHideKeyboardOnScroll = onSetHideKeyboardOnScroll,
                 onToggleHiddenApp = onToggleHiddenApp
             )
 
             SettingsPage.BACKUP -> BackupSubscreen(
                 onBack = { currentPage = SettingsPage.MAIN },
-                onExportBackup = onExportBackup,
+                onExportFullBackup = onExportFullBackup,
                 onImportBackup = onImportBackup,
                 onResetLayout = onResetLayout
             )
@@ -282,7 +331,9 @@ fun SettingsScreen(
                 appVersionName = appVersionName,
                 updateState = updateState,
                 onBack = { currentPage = SettingsPage.MAIN },
-                onCheckUpdate = onCheckUpdate
+                onCheckUpdate = onCheckUpdate,
+                onDownloadAndInstallUpdate = onDownloadAndInstallUpdate,
+                onInstallDownloadedUpdate = onInstallDownloadedUpdate
             )
 
             SettingsPage.MAIN -> PixelSettingsMainScreen(
@@ -683,10 +734,19 @@ private fun AnimationsSubscreen(
 @Composable
 private fun HomeAndGesturesSubscreen(
     settings: LauncherSettings,
+    pageCount: Int,
     onBack: () -> Unit,
+    onSetHomeMainPage: (Int) -> Unit,
+    onSetLockHomeLayout: (Boolean) -> Unit,
     onSetShowAtAGlance: (Boolean) -> Unit,
+    onSetHomeHeaderStyle: (HomeHeaderStyle) -> Unit,
     onSetShowWeather: (Boolean) -> Unit,
+    onSetShowMediaInHeader: (Boolean) -> Unit,
     onSetWeatherCity: (String) -> Unit,
+    onSetEnableSmartFeedPage: (Boolean) -> Unit,
+    onSetSmartFeedShowMedia: (Boolean) -> Unit,
+    onSetSmartFeedShowControls: (Boolean) -> Unit,
+    onSetSmartFeedShowNote: (Boolean) -> Unit,
     onSetShowSearchInDock: (Boolean) -> Unit,
     onSetShowHomeLabels: (Boolean) -> Unit,
     onSetSwipeDownAction: (SwipeDownAction) -> Unit,
@@ -703,13 +763,44 @@ private fun HomeAndGesturesSubscreen(
     }
 
     SubscreenScaffold(title = "Главный экран и жесты", onBack = onBack) {
+        Text("Шапка рабочего стола", style = MaterialTheme.typography.titleMedium, color = scheme.primary)
+        Spacer(modifier = Modifier.height(6.dp))
         SettingsSwitchRow(
-            title = "Самое главное",
-            subtitle = "Дата, будильники, зарядка и погода",
+            title = "Верхняя панель (Глава)",
+            subtitle = "Дата, часы, погода и плеер",
             checked = settings.showAtAGlance,
             onCheckedChange = onSetShowAtAGlance
         )
         if (settings.showAtAGlance) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HomeHeaderStyle.entries.forEach { style ->
+                    FilterChip(
+                        selected = settings.homeHeaderStyle == style,
+                        onClick = { onSetHomeHeaderStyle(style) },
+                        label = { Text(style.title) },
+                        shape = CircleShape
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = settings.homeHeaderStyle.subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            SettingsSwitchRow(
+                title = "Мини-плеер в шапке",
+                subtitle = "Управление музыкой прямо на главном экране",
+                checked = settings.showMediaInHeader,
+                onCheckedChange = onSetShowMediaInHeader
+            )
             SettingsSwitchRow(
                 title = "Погода",
                 subtitle = "Температура в выбранном городе",
@@ -739,6 +830,70 @@ private fun HomeAndGesturesSubscreen(
                 }
             }
         }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        Text("Левая смарт-страница", style = MaterialTheme.typography.titleMedium, color = scheme.primary)
+        Spacer(modifier = Modifier.height(6.dp))
+        SettingsSwitchRow(
+            title = "Смарт-хаб слева",
+            subtitle = "Свайп влево с первой страницы: плеер, тумблеры, память и заметка",
+            checked = settings.enableSmartFeedPage,
+            onCheckedChange = onSetEnableSmartFeedPage
+        )
+        if (settings.enableSmartFeedPage) {
+            SettingsSwitchRow(
+                title = "Карточка плеера",
+                subtitle = "Обложка и управление активным треком",
+                checked = settings.smartFeedShowMedia,
+                onCheckedChange = onSetSmartFeedShowMedia
+            )
+            SettingsSwitchRow(
+                title = "Быстрые тумблеры и система",
+                subtitle = "Фонарик, Wi-Fi, громкость, ОЗУ и накопитель",
+                checked = settings.smartFeedShowControls,
+                onCheckedChange = onSetSmartFeedShowControls
+            )
+            SettingsSwitchRow(
+                title = "Быстрая заметка",
+                subtitle = "Текстовая карточка на левой панели",
+                checked = settings.smartFeedShowNote,
+                onCheckedChange = onSetSmartFeedShowNote
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        Text("Сетка и жесты", style = MaterialTheme.typography.titleMedium, color = scheme.primary)
+        Spacer(modifier = Modifier.height(6.dp))
+        if (pageCount > 1) {
+            Text(
+                text = "Главная страница",
+                style = MaterialTheme.typography.titleMedium,
+                color = scheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                for (p in 0 until pageCount) {
+                    FilterChip(
+                        selected = settings.homeMainPage.coerceIn(0, pageCount - 1) == p,
+                        onClick = { onSetHomeMainPage(p) },
+                        label = { Text("Страница ${p + 1}") },
+                        shape = CircleShape
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+        }
+        SettingsSwitchRow(
+            title = "Заблокировать сетку",
+            subtitle = "Защищает значки и виджеты от случайного перемещения",
+            checked = settings.lockHomeLayout,
+            onCheckedChange = onSetLockHomeLayout
+        )
         SettingsSwitchRow(
             title = "Поиск в доке",
             subtitle = "Строка поиска в нижней панели",
@@ -976,10 +1131,25 @@ private fun DrawerAndHiddenSubscreen(
     onSetShowSuggestedApps: (Boolean) -> Unit,
     onSetShowDrawerLabels: (Boolean) -> Unit,
     onSetDrawerColumns: (Int) -> Unit,
+    onSetShowDrawerCategories: (Boolean) -> Unit,
+    onSetHideHiddenTabCompletely: (Boolean) -> Unit,
+    onSetLockHiddenWithBiometrics: (Boolean) -> Unit,
+    onSetSearchContactsEnabled: (Boolean) -> Unit,
+    onSetSearchSettingsEnabled: (Boolean) -> Unit,
+    onSetEnterLaunchesFirstResult: (Boolean) -> Unit,
+    onSetHideKeyboardOnScroll: (Boolean) -> Unit,
     onToggleHiddenApp: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val hiddenApps = remember(allApps, settings.hiddenAppKeys) {
         allApps.filter { it.key in settings.hiddenAppKeys }
+    }
+    val canBio = remember { BiometricAuthHelper.canAuthenticate(context) }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        onSetSearchContactsEnabled(granted)
     }
 
     SubscreenScaffold(title = "Меню приложений", onBack = onBack) {
@@ -988,6 +1158,12 @@ private fun DrawerAndHiddenSubscreen(
             subtitle = "Верхний ряд часто открываемых",
             checked = settings.showSuggestedAppsInDrawer,
             onCheckedChange = onSetShowSuggestedApps
+        )
+        SettingsSwitchRow(
+            title = "Категории сверху",
+            subtitle = "Фильтр «Все / Общение / Медиа / Игры» в меню",
+            checked = settings.showDrawerCategories,
+            onCheckedChange = onSetShowDrawerCategories
         )
         SettingsSwitchRow(
             title = "Подписи",
@@ -1011,10 +1187,62 @@ private fun DrawerAndHiddenSubscreen(
         }
 
         Spacer(modifier = Modifier.height(14.dp))
+        Text("Поиск в меню", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        Spacer(modifier = Modifier.height(6.dp))
+        SettingsSwitchRow(
+            title = "Поиск контактов",
+            subtitle = "Быстрый звонок и SMS прямо из строки поиска",
+            checked = settings.searchContactsEnabled,
+            onCheckedChange = { enabled ->
+                if (!enabled) {
+                    onSetSearchContactsEnabled(false)
+                } else {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.READ_CONTACTS
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) onSetSearchContactsEnabled(true)
+                    else contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                }
+            }
+        )
+        SettingsSwitchRow(
+            title = "Настройки и конвертер",
+            subtitle = "Разделы Android и пересчёт единиц (например, 10 км)",
+            checked = settings.searchSettingsEnabled,
+            onCheckedChange = onSetSearchSettingsEnabled
+        )
+        SettingsSwitchRow(
+            title = "Enter запускает первый результат",
+            subtitle = "Быстрый старт приложения кнопкой поиска на клавиатуре",
+            checked = settings.enterLaunchesFirstResult,
+            onCheckedChange = onSetEnterLaunchesFirstResult
+        )
+        SettingsSwitchRow(
+            title = "Скрывать клавиатуру при прокрутке",
+            subtitle = "Удобный просмотр длинного списка приложений",
+            checked = settings.hideKeyboardOnScroll,
+            onCheckedChange = onSetHideKeyboardOnScroll
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
         Text(
             text = "Скрытые (${hiddenApps.size})",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        SettingsSwitchRow(
+            title = "Защита биометрией или PIN",
+            subtitle = if (canBio) "Отпечаток или код экрана при открытии скрытых" else "Установите блокировку экрана в системе",
+            checked = settings.lockHiddenWithBiometrics,
+            onCheckedChange = onSetLockHiddenWithBiometrics
+        )
+        SettingsSwitchRow(
+            title = "Скрыть вкладку «Скрытые»",
+            subtitle = "Убирает вкладку из меню — открыть можно запросом «скрытые» или «hidden»",
+            checked = settings.hideHiddenTabCompletely,
+            onCheckedChange = onSetHideHiddenTabCompletely
         )
         Spacer(modifier = Modifier.height(6.dp))
         if (hiddenApps.isEmpty()) {
@@ -1052,27 +1280,88 @@ private fun DrawerAndHiddenSubscreen(
 @Composable
 private fun BackupSubscreen(
     onBack: () -> Unit,
-    onExportBackup: () -> String,
+    onExportFullBackup: ((String) -> Unit) -> Unit,
     onImportBackup: (String, (Boolean) -> Unit) -> Unit,
     onResetLayout: () -> Unit
 ) {
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scheme = MaterialTheme.colorScheme
     var statusMsg by remember { mutableStateOf<String?>(null) }
+    var pendingExportJson by remember { mutableStateOf<String?>(null) }
     var showImportSheet by remember { mutableStateOf(false) }
     var showResetSheet by remember { mutableStateOf(false) }
+
+    val saveFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val json = pendingExportJson
+        pendingExportJson = null
+        if (uri != null && json != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                statusMsg = "Полный бэкап сохранён в файл"
+            }.onFailure {
+                statusMsg = "Не удалось сохранить файл"
+            }
+        }
+    }
+
+    val openFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val text = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            if (text.isNullOrBlank()) {
+                statusMsg = "Пустой или недоступный файл"
+            } else {
+                onImportBackup(text) { ok ->
+                    statusMsg = if (ok) "Настройки и рабочий стол восстановлены" else "Неверный формат JSON"
+                }
+            }
+        }
+    }
 
     SubscreenScaffold(title = "Резервная копия", onBack = onBack) {
         Button(
             onClick = {
-                val json = onExportBackup()
-                clipboard.setText(AnnotatedString(json))
-                statusMsg = "Скопировано в буфер обмена"
+                onExportFullBackup { json ->
+                    pendingExportJson = json
+                    saveFileLauncher.launch("HerLauncher-backup.json")
+                }
             },
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Экспорт в буфер (JSON)")
+            Text("Экспорт в файл (.json)")
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = { openFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Импорт из файла (.json)")
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = {
+                onExportFullBackup { json ->
+                    clipboard.setText(AnnotatedString(json))
+                    statusMsg = "Скопировано в буфер обмена"
+                }
+            },
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Скопировать в буфер (JSON)")
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -1081,7 +1370,7 @@ private fun BackupSubscreen(
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Импорт из JSON")
+            Text("Вставить JSON текстом")
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -1184,7 +1473,9 @@ private fun AboutAndUpdatesSubscreen(
     appVersionName: String,
     updateState: UpdateCheckUiState,
     onBack: () -> Unit,
-    onCheckUpdate: () -> Unit
+    onCheckUpdate: () -> Unit,
+    onDownloadAndInstallUpdate: (HerStoreUpdateInfo) -> Unit,
+    onInstallDownloadedUpdate: (File) -> Unit
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -1257,6 +1548,13 @@ private fun AboutAndUpdatesSubscreen(
                                 Text(info.notes, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                             }
                             Button(
+                                onClick = { onDownloadAndInstallUpdate(info) },
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Загрузить и установить")
+                            }
+                            OutlinedButton(
                                 onClick = { openUrl(info.storeUrl) },
                                 shape = CircleShape,
                                 modifier = Modifier.fillMaxWidth()
@@ -1276,6 +1574,31 @@ private fun AboutAndUpdatesSubscreen(
                             ) {
                                 Text("Проверить снова")
                             }
+                        }
+                    }
+                    is UpdateCheckUiState.Downloading -> {
+                        Text(
+                            text = "Загрузка ${updateState.info.latestVersion}: ${(updateState.progress * 100).toInt()}%",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.primary
+                        )
+                        LinearProgressIndicator(
+                            progress = { updateState.progress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    is UpdateCheckUiState.ReadyToInstall -> {
+                        Text(
+                            text = "Версия ${updateState.info.latestVersion} проверена по SHA-256",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.primary
+                        )
+                        Button(
+                            onClick = { onInstallDownloadedUpdate(updateState.apkFile) },
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Установить обновление")
                         }
                     }
                     is UpdateCheckUiState.Error -> {

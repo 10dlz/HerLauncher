@@ -33,6 +33,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +80,7 @@ import com.herlauncher.app.ui.components.FolderActionSheet
 import com.herlauncher.app.ui.components.FolderModalOverlay
 import com.herlauncher.app.ui.components.HomeOptionsSheet
 import com.herlauncher.app.ui.components.HomeScreen
+import com.herlauncher.app.ui.components.PinnedShortcutActionSheet
 import com.herlauncher.app.ui.components.WidgetActionSheet
 import com.herlauncher.app.ui.screens.SettingsPage
 import com.herlauncher.app.ui.screens.SettingsScreen
@@ -135,6 +137,8 @@ class LauncherActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshDefaultHomeStatus()
+        viewModel.refreshDeviceSnapshot()
+        viewModel.mediaControllerManager.refreshSessions()
         if (hasPausedOnce) {
             resumeTick.value++
         }
@@ -188,6 +192,10 @@ private fun HerLauncherRoot(
     val blurredBackdrop by viewModel.blurredBackdropBitmap.collectAsState()
     val iconPacks by viewModel.iconPacks.collectAsState()
     val weather by viewModel.weather.collectAsState()
+    val mediaState by viewModel.mediaState.collectAsState()
+    val torchEnabled by viewModel.torchEnabled.collectAsState()
+    val torchAvailable by viewModel.torchAvailable.collectAsState()
+    val deviceSnapshot by viewModel.deviceSnapshot.collectAsState()
     val isDefaultHome by viewModel.isDefaultHome.collectAsState()
 
     val homeTrigger by homeIntentTick.collectAsState()
@@ -219,6 +227,8 @@ private fun HerLauncherRoot(
     var showHomeOptions by remember { mutableStateOf(false) }
     var showAddWidgetSheet by remember { mutableStateOf(false) }
     var currentHomePage by remember { mutableIntStateOf(0) }
+    var goToHomePageTick by remember { mutableIntStateOf(0) }
+    var pagerScrollPosition by remember { mutableFloatStateOf(0f) }
 
     var activeFolderId by remember { mutableStateOf<String?>(null) }
     var addAppToFolderId by remember { mutableStateOf<String?>(null) }
@@ -234,6 +244,7 @@ private fun HerLauncherRoot(
     var topUninstallBounds by remember { mutableStateOf<Rect?>(null) }
 
     var contextTargetApp by remember { mutableStateOf<AppContextRequest?>(null) }
+    var contextTargetPinnedShortcut by remember { mutableStateOf<HomeItem.PinnedShortcut?>(null) }
     var contextTargetFolder by remember { mutableStateOf<Pair<HomeItem.FolderItem, Int?>?>(null) }
     var contextTargetWidget by remember { mutableStateOf<HomeItem?>(null) }
     var customizeTargetApp by remember { mutableStateOf<AppInfo?>(null) }
@@ -374,6 +385,8 @@ private fun HerLauncherRoot(
     // Silky 120Hz return spring whenever coming back to Home from any app (always interruptible)
     LaunchedEffect(resumeTrigger) {
         if (resumeTrigger > 0) {
+            viewModel.refreshDeviceSnapshot()
+            viewModel.mediaControllerManager.refreshSessions()
             val animStyle = settings.appAnimationStyle
             val speed = settings.animationSpeed
             if (animStyle == AppAnimationStyle.OFF) {
@@ -461,12 +474,17 @@ private fun HerLauncherRoot(
     val onDragDelta: (Offset) -> Unit = { delta ->
         val cur = dragSession
         if (cur != null) {
+            val isHomeLockedMove = settings.lockHomeLayout &&
+                (cur.source is DragSource.Home ||
+                    cur.source is DragSource.Dock ||
+                    cur.source is DragSource.DockFolder ||
+                    cur.source is DragSource.Folder)
             val nextPointer = cur.pointerRootOffset + delta
             val nextDist = cur.totalDragDistancePx + hypot(delta.x, delta.y)
             dragSession = cur.copy(
                 pointerRootOffset = nextPointer,
                 totalDragDistancePx = nextDist,
-                hasEnteredDrag = cur.hasEnteredDrag || nextDist >= dragThresholdPx
+                hasEnteredDrag = if (isHomeLockedMove) false else (cur.hasEnteredDrag || nextDist >= dragThresholdPx)
             )
         }
     }
@@ -489,6 +507,7 @@ private fun HerLauncherRoot(
                                 contextTargetApp = AppContextRequest(app, item, null, null)
                             }
                         }
+                        is HomeItem.PinnedShortcut -> contextTargetPinnedShortcut = item
                         is HomeItem.FolderItem -> contextTargetFolder = item to null
                         is HomeItem.BuiltInWidget,
                         is HomeItem.SystemWidget -> contextTargetWidget = item
@@ -627,10 +646,12 @@ private fun HerLauncherRoot(
             resizingItemId = null
             dragSession = null
             contextTargetApp = null
+            contextTargetPinnedShortcut = null
             contextTargetFolder = null
             contextTargetWidget = null
             customizeTargetApp = null
             focusSearchOnOpen = false
+            goToHomePageTick++
             drawerAnim.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium))
         }
     }
@@ -680,6 +701,7 @@ private fun HerLauncherRoot(
         BackHandler(
             enabled = customizeTargetApp != null ||
                 contextTargetWidget != null ||
+                contextTargetPinnedShortcut != null ||
                 contextTargetFolder != null ||
                 contextTargetApp != null ||
                 addAppToFolderId != null ||
@@ -694,6 +716,7 @@ private fun HerLauncherRoot(
             when {
                 customizeTargetApp != null -> customizeTargetApp = null
                 contextTargetWidget != null -> contextTargetWidget = null
+                contextTargetPinnedShortcut != null -> contextTargetPinnedShortcut = null
                 contextTargetFolder != null -> contextTargetFolder = null
                 contextTargetApp != null -> contextTargetApp = null
                 addAppToFolderId != null -> addAppToFolderId = null
@@ -724,9 +747,16 @@ private fun HerLauncherRoot(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                val wz = wallpaperZoomAnim.value
+                                val minPage = if (settings.enableSmartFeedPage) -1f else 0f
+                                val maxPage = (layout.pageCount - 1).coerceAtLeast(0).toFloat()
+                                val centerPage = (minPage + maxPage) * 0.5f
+                                val halfSpan = ((maxPage - minPage) * 0.5f).coerceAtLeast(1f)
+                                val normalizedParallax = ((pagerScrollPosition - centerPage) / halfSpan).coerceIn(-1f, 1f)
+                                val pStrength = settings.wallpaperParallax.coerceIn(0f, 1f)
+                                val wz = wallpaperZoomAnim.value * (1f + 0.09f * pStrength)
                                 scaleX = wz
                                 scaleY = wz
+                                translationX = -normalizedParallax * screenWidthPx * 0.042f * pStrength
                             }
                     )
                 }
@@ -755,11 +785,16 @@ private fun HerLauncherRoot(
                     settings = settings,
                     isDark = isDark,
                     weather = weather,
+                    mediaState = mediaState,
+                    torchEnabled = torchEnabled,
+                    torchAvailable = torchAvailable,
+                    deviceSnapshot = deviceSnapshot,
                     blurredBackdrop = blurredBackdrop,
                     iconEngine = viewModel.iconEngine,
                     dragSession = dragSession,
                     activeDropTarget = activeDropTarget,
                     resizingItemId = resizingItemId,
+                    goToHomePageTick = goToHomePageTick,
                     onResizeWidget = viewModel::resizeWidget,
                     onFinishResize = { resizingItemId = null },
                     onRegisterGridBounds = { gridBounds = it },
@@ -801,8 +836,27 @@ private fun HerLauncherRoot(
                     onDragCancel = onDragCancel,
                     getDisplayLabel = viewModel::getDisplayLabel,
                     onLaunchApp = ::launchAppSmooth,
+                    onLaunchPinnedShortcut = { shortcut, bounds ->
+                        viewModel.launchPinnedShortcut(shortcut, bounds)
+                    },
+                    onSwipeUpApp = { app ->
+                        val targetKey = settings.customSwipeUpByKey[app.key]
+                        val targetApp = targetKey?.let { appMap[it] }
+                        if (targetApp != null) {
+                            launchAppSmooth(targetApp, null, null)
+                        }
+                    },
                     onOpenFolder = { folder -> activeFolderId = folder.id },
                     onUpdateQuickNote = viewModel::updateQuickNote,
+                    onUpdateSmartNote = viewModel::updateSmartFeedNote,
+                    onToggleTorch = { viewModel.deviceToolsController.toggleTorch() },
+                    onOpenInternet = { viewModel.deviceToolsController.openInternetPanel() },
+                    onOpenBluetooth = { viewModel.deviceToolsController.openBluetoothSettings() },
+                    onOpenVolume = { viewModel.deviceToolsController.openVolumePanel() },
+                    onTogglePlayPause = { viewModel.mediaControllerManager.togglePlayPause() },
+                    onSkipNext = { viewModel.mediaControllerManager.skipNext() },
+                    onSkipPrev = { viewModel.mediaControllerManager.skipPrevious() },
+                    onOpenPlayerApp = { viewModel.mediaControllerManager.openPlayerApp() },
                     onLongPressEmptySpace = { showHomeOptions = true },
                     onDoubleTapEmptySpace = {
                         if (!viewModel.lockScreen() && !HerLockAccessibilityService.isEnabled(context)) {
@@ -871,6 +925,7 @@ private fun HerLauncherRoot(
                         }
                     },
                     currentPageChanged = { currentHomePage = it },
+                    onScrollPositionChanged = { pagerScrollPosition = it },
                     screenWidthPx = screenWidthPx,
                     modifier = Modifier
                         .fillMaxSize()
@@ -993,6 +1048,7 @@ private fun HerLauncherRoot(
                         isDark = isDark,
                         isDefaultHome = isDefaultHome,
                         appVersionName = viewModel.appVersionName,
+                        pageCount = layout.pageCount,
                         updateState = updateState,
                         allApps = allApps,
                         iconPacks = iconPacks,
@@ -1005,6 +1061,7 @@ private fun HerLauncherRoot(
                         onRefreshIconPacks = viewModel::refreshIconPacks,
                         onApplyPreset = viewModel::applyStylePreset,
                         onSetThemeMode = viewModel::setThemeMode,
+                        onSetDarkScheduleHours = viewModel::setDarkScheduleHours,
                         onSetPaletteSource = viewModel::setPaletteSource,
                         onSetPaletteStyle = viewModel::setPaletteStyle,
                         onSetSeedColor = viewModel::setSeedColor,
@@ -1015,29 +1072,48 @@ private fun HerLauncherRoot(
                         onSetActiveIconPack = viewModel::setActiveIconPack,
                         onSetGridSize = viewModel::setGridSize,
                         onSetDrawerColumns = viewModel::setDrawerColumns,
+                        onSetHomeMainPage = viewModel::setHomeMainPage,
+                        onSetLockHomeLayout = viewModel::setLockHomeLayout,
                         onSetShowHomeLabels = viewModel::setShowHomeLabels,
                         onSetShowDrawerLabels = viewModel::setShowDrawerLabels,
                         onSetShowAtAGlance = viewModel::setShowAtAGlance,
+                        onSetHomeHeaderStyle = viewModel::setHomeHeaderStyle,
                         onSetShowWeather = viewModel::setShowWeather,
+                        onSetShowMediaInHeader = viewModel::setShowMediaInHeader,
                         onSetWeatherCity = viewModel::setWeatherCity,
+                        onSetEnableSmartFeedPage = viewModel::setEnableSmartFeedPage,
+                        onSetSmartFeedShowMedia = viewModel::setSmartFeedShowMedia,
+                        onSetSmartFeedShowControls = viewModel::setSmartFeedShowControls,
+                        onSetSmartFeedShowNote = viewModel::setSmartFeedShowNote,
                         onSetShowSearchInDock = viewModel::setShowSearchInDock,
                         onSetShowSuggestedApps = viewModel::setShowSuggestedApps,
+                        onSetShowDrawerCategories = viewModel::setShowDrawerCategories,
+                        onSetHideHiddenTabCompletely = viewModel::setHideHiddenTabCompletely,
+                        onSetLockHiddenWithBiometrics = viewModel::setLockHiddenWithBiometrics,
+                        onSetSearchContactsEnabled = viewModel::setSearchContactsEnabled,
+                        onSetSearchSettingsEnabled = viewModel::setSearchSettingsEnabled,
+                        onSetEnterLaunchesFirstResult = viewModel::setEnterLaunchesFirstResult,
+                        onSetHideKeyboardOnScroll = viewModel::setHideKeyboardOnScroll,
                         onSetSwipeDownAction = viewModel::setSwipeDownAction,
                         onSetDoubleTapToLock = viewModel::setDoubleTapToLock,
                         onSetShowNotificationDots = viewModel::setShowNotificationDots,
                         onSetAppAnimationStyle = viewModel::setAppAnimationStyle,
                         onSetAnimationSpeed = viewModel::setAnimationSpeed,
                         onSetWallpaperZoomOnLaunch = viewModel::setWallpaperZoomOnLaunch,
+                        onSetWallpaperParallax = viewModel::setWallpaperParallax,
                         onSetDimWallpaperInDark = viewModel::setDimWallpaperInDark,
                         onSetHideStatusBar = viewModel::setHideStatusBar,
+                        onSetGlassWidgets = viewModel::setGlassWidgets,
                         onUpdateGlass = viewModel::updateGlassDock,
                         onPickWallpaper = viewModel::pickWallpaperFromUri,
                         onClearCustomWallpaperBg = viewModel::clearCustomWallpaperBackground,
                         onToggleHiddenApp = viewModel::toggleHiddenApp,
-                        onExportBackup = viewModel::exportLayoutJson,
+                        onExportFullBackup = viewModel::exportFullBackupJson,
                         onImportBackup = viewModel::importLayoutJson,
                         onResetLayout = viewModel::resetHomeLayout,
                         onCheckUpdate = viewModel::checkForUpdate,
+                        onDownloadAndInstallUpdate = viewModel::downloadAndInstallUpdate,
+                        onInstallDownloadedUpdate = viewModel::installDownloadedUpdate,
                         onOpenWidgetsSheet = { showAddWidgetSheet = true },
                         onClose = { activeSettingsPage = null }
                     )
@@ -1050,6 +1126,7 @@ private fun HerLauncherRoot(
                 val localOffset = activeSession.pointerRootOffset - rootWindowTopLeft
                 val floatingLabel = when {
                     activeSession.app != null -> viewModel.getDisplayLabel(activeSession.app)
+                    activeSession.homeItem is HomeItem.PinnedShortcut -> activeSession.homeItem.label
                     activeSession.homeItem is HomeItem.FolderItem -> activeSession.homeItem.title.ifBlank { "Папка" }
                     activeSession.homeItem is HomeItem.BuiltInWidget -> activeSession.homeItem.widgetType.title
                     activeSession.homeItem is HomeItem.SystemWidget -> "Виджет"
@@ -1114,6 +1191,15 @@ private fun HerLauncherRoot(
             )
         }
 
+        contextTargetPinnedShortcut?.let { shortcut ->
+            PinnedShortcutActionSheet(
+                shortcut = shortcut,
+                onDismiss = { contextTargetPinnedShortcut = null },
+                onOpen = { viewModel.launchPinnedShortcut(shortcut, null) },
+                onRemove = { viewModel.removeHomeItem(shortcut.id) }
+            )
+        }
+
         contextTargetWidget?.let { widget ->
             WidgetActionSheet(
                 widget = widget,
@@ -1128,19 +1214,29 @@ private fun HerLauncherRoot(
                 app = app,
                 currentLabel = viewModel.getDisplayLabel(app),
                 hasCustomIcon = settings.customIconUriByKey.containsKey(app.key),
+                swipeUpAppLabel = settings.customSwipeUpByKey[app.key]?.let { key ->
+                    appMap[key]?.let(viewModel::getDisplayLabel)
+                },
+                allApps = allApps,
+                getDisplayLabel = viewModel::getDisplayLabel,
                 onDismiss = { customizeTargetApp = null },
                 onSaveLabel = { viewModel.setCustomAppLabel(app.key, it) },
                 onPickCustomIcon = { uri -> viewModel.setCustomAppIconFromUri(app.key, uri) },
-                onResetIcon = { viewModel.clearCustomAppIcon(app.key) }
+                onResetIcon = { viewModel.clearCustomAppIcon(app.key) },
+                onSetSwipeUpApp = { targetKey -> viewModel.setCustomSwipeUpApp(app.key, targetKey) }
             )
         }
 
         if (showHomeOptions) {
             HomeOptionsSheet(
+                isLayoutLocked = settings.lockHomeLayout,
+                canRemoveCurrentPage = viewModel.canRemovePage(currentHomePage),
                 onDismiss = { showHomeOptions = false },
                 onOpenWallpaperAndStyle = { activeSettingsPage = SettingsPage.WALLPAPER_STYLE },
                 onOpenWidgets = { showAddWidgetSheet = true },
+                onToggleLockLayout = { viewModel.setLockHomeLayout(!settings.lockHomeLayout) },
                 onAddPage = viewModel::addPage,
+                onRemoveCurrentPage = { viewModel.removeEmptyPage(currentHomePage) },
                 onOpenSettings = { activeSettingsPage = SettingsPage.MAIN }
             )
         }

@@ -33,6 +33,8 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SwipeUp
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Button
@@ -375,6 +378,56 @@ fun FolderActionSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+fun PinnedShortcutActionSheet(
+    shortcut: HomeItem.PinnedShortcut,
+    onDismiss: () -> Unit,
+    onOpen: () -> Unit,
+    onRemove: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(shortcut.label, style = MaterialTheme.typography.titleLarge)
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer
+            ) {
+                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    SheetRowItem(
+                        icon = Icons.Outlined.FolderOpen,
+                        title = "Открыть",
+                        onClick = {
+                            onDismiss()
+                            onOpen()
+                        }
+                    )
+                    SheetRowItem(
+                        icon = Icons.Outlined.DeleteOutline,
+                        title = "Убрать с экрана",
+                        tint = MaterialTheme.colorScheme.error,
+                        onClick = {
+                            onDismiss()
+                            onRemove()
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun WidgetActionSheet(
     widget: HomeItem,
     onDismiss: () -> Unit,
@@ -435,12 +488,17 @@ fun CustomizeAppSheet(
     app: AppInfo,
     currentLabel: String,
     hasCustomIcon: Boolean,
+    swipeUpAppLabel: String?,
+    allApps: List<AppInfo>,
+    getDisplayLabel: (AppInfo) -> String,
     onDismiss: () -> Unit,
     onSaveLabel: (String) -> Unit,
     onPickCustomIcon: (Uri) -> Unit,
-    onResetIcon: () -> Unit
+    onResetIcon: () -> Unit,
+    onSetSwipeUpApp: (String?) -> Unit
 ) {
     var labelDraft by remember(app.key, currentLabel) { mutableStateOf(currentLabel) }
+    var showSwipePicker by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -493,6 +551,28 @@ fun CustomizeAppSheet(
                     Text("Сбросить значок")
                 }
             }
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer
+            ) {
+                Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                    SheetRowItem(
+                        icon = Icons.Outlined.SwipeUp,
+                        title = if (swipeUpAppLabel != null) "Свайп вверх: $swipeUpAppLabel" else "Свайп вверх по иконке",
+                        onClick = { showSwipePicker = true }
+                    )
+                    if (swipeUpAppLabel != null) {
+                        SheetRowItem(
+                            icon = Icons.Outlined.RemoveCircleOutline,
+                            title = "Убрать жест свайпа вверх",
+                            tint = MaterialTheme.colorScheme.error,
+                            onClick = { onSetSwipeUpApp(null) }
+                        )
+                    }
+                }
+            }
+
             Button(
                 onClick = {
                     onSaveLabel(if (labelDraft == app.label) "" else labelDraft)
@@ -505,15 +585,28 @@ fun CustomizeAppSheet(
             }
         }
     }
+
+    if (showSwipePicker) {
+        AppPickerSheet(
+            apps = allApps,
+            getDisplayLabel = getDisplayLabel,
+            onDismiss = { showSwipePicker = false },
+            onPick = { picked -> onSetSwipeUpApp(picked.key) }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeOptionsSheet(
+    isLayoutLocked: Boolean,
+    canRemoveCurrentPage: Boolean,
     onDismiss: () -> Unit,
     onOpenWallpaperAndStyle: () -> Unit,
     onOpenWidgets: () -> Unit,
+    onToggleLockLayout: () -> Unit,
     onAddPage: () -> Unit,
+    onRemoveCurrentPage: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     ModalBottomSheet(
@@ -551,6 +644,14 @@ fun HomeOptionsSheet(
                         }
                     )
                     SheetRowItem(
+                        icon = if (isLayoutLocked) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
+                        title = if (isLayoutLocked) "Разблокировать макет" else "Заблокировать макет",
+                        onClick = {
+                            onDismiss()
+                            onToggleLockLayout()
+                        }
+                    )
+                    SheetRowItem(
                         icon = Icons.Outlined.AddBox,
                         title = "Добавить страницу",
                         onClick = {
@@ -558,6 +659,17 @@ fun HomeOptionsSheet(
                             onAddPage()
                         }
                     )
+                    if (canRemoveCurrentPage) {
+                        SheetRowItem(
+                            icon = Icons.Outlined.RemoveCircleOutline,
+                            title = "Удалить пустую страницу",
+                            tint = MaterialTheme.colorScheme.error,
+                            onClick = {
+                                onDismiss()
+                                onRemoveCurrentPage()
+                            }
+                        )
+                    }
                     SheetRowItem(
                         icon = Icons.Outlined.Settings,
                         title = "Настройки",

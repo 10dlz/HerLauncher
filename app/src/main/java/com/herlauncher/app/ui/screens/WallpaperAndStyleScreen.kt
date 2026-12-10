@@ -95,6 +95,7 @@ fun WallpaperAndStyleScreen(
     onBack: () -> Unit,
     onApplyPreset: (StylePreset) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
+    onSetDarkScheduleHours: (Int, Int) -> Unit,
     onSetPaletteSource: (PaletteSource) -> Unit,
     onSetPaletteStyle: (PaletteStyle) -> Unit,
     onSetSeedColor: (Int) -> Unit,
@@ -105,6 +106,8 @@ fun WallpaperAndStyleScreen(
     onSetGridSize: (Int, Int) -> Unit,
     onSetDrawerColumns: (Int) -> Unit,
     onUpdateGlass: ((GlassDockSettings) -> GlassDockSettings) -> Unit,
+    onSetGlassWidgets: (Boolean) -> Unit,
+    onSetWallpaperParallax: (Float) -> Unit,
     onPickWallpaper: (Uri, Boolean) -> Unit,
     onClearCustomWallpaperBg: () -> Unit
 ) {
@@ -243,7 +246,9 @@ fun WallpaperAndStyleScreen(
 
                                 StyleSectionCard(title = "Тема") {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         ThemeMode.entries.forEach { mode ->
@@ -254,6 +259,21 @@ fun WallpaperAndStyleScreen(
                                                 shape = CircleShape
                                             )
                                         }
+                                    }
+
+                                    if (settings.themeMode == ThemeMode.SCHEDULE) {
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        HourStepperRow(
+                                            label = "Тёмная тема с",
+                                            hour = settings.darkScheduleStartHour,
+                                            onHourChange = { h -> onSetDarkScheduleHours(h, settings.darkScheduleEndHour) }
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        HourStepperRow(
+                                            label = "Светлая тема с",
+                                            hour = settings.darkScheduleEndHour,
+                                            onHourChange = { h -> onSetDarkScheduleHours(settings.darkScheduleStartHour, h) }
+                                        )
                                     }
                                 }
                             }
@@ -415,6 +435,38 @@ fun WallpaperAndStyleScreen(
                                             )
                                         }
                                     }
+                                }
+
+                                StyleSectionCard(title = "Виджеты и глубина") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable { onSetGlassWidgets(!settings.glassWidgets) }
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                            Text("Стеклянные виджеты и папки", style = MaterialTheme.typography.titleMedium)
+                                            Text(
+                                                "Полупрозрачный слой и блики для карточек и папок",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = scheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = settings.glassWidgets,
+                                            onCheckedChange = onSetGlassWidgets
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    LabeledSlider(
+                                        label = "Параллакс обоев (${(settings.wallpaperParallax * 100).toInt()}%)",
+                                        value = settings.wallpaperParallax,
+                                        range = 0f..1f,
+                                        onValueChange = onSetWallpaperParallax
+                                    )
                                 }
                             }
 
@@ -819,5 +871,55 @@ private fun LabeledSlider(
             onValueChange = onValueChange,
             valueRange = range
         )
+    }
+}
+
+@Composable
+private fun HourStepperRow(
+    label: String,
+    hour: Int,
+    onHourChange: (Int) -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = scheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable { onHourChange((hour + 23) % 24) }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("−", style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
+                }
+            }
+            Text(
+                text = String.format(Locale.US, "%02d:00", hour.coerceIn(0, 23)),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = scheme.primary
+            )
+            Surface(
+                shape = CircleShape,
+                color = scheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable { onHourChange((hour + 1) % 24) }
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("+", style = MaterialTheme.typography.titleMedium, color = scheme.onSurface)
+                }
+            }
+        }
     }
 }

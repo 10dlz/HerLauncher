@@ -85,6 +85,7 @@ fun GlassBottomDock(
     onDockRowPositioned: (androidx.compose.ui.geometry.Rect) -> Unit,
     getDisplayLabel: (AppInfo) -> String,
     onLaunchApp: (AppInfo, View, Rect?) -> Unit,
+    onSwipeUpApp: (AppInfo) -> Unit,
     onOpenFolder: (HomeItem.FolderItem) -> Unit,
     onDockDragStartApp: (Int, AppInfo, Offset) -> Unit,
     onDockDragStartFolder: (Int, HomeItem.FolderItem, Offset) -> Unit,
@@ -274,6 +275,7 @@ fun GlassBottomDock(
                             }
                             when (entry) {
                                 is DockSlotEntry.App -> {
+                                    val hasSwipeUp = settings.customSwipeUpByKey.containsKey(entry.app.key)
                                     AppIconTile(
                                         app = entry.app,
                                         displayLabel = getDisplayLabel(entry.app),
@@ -286,6 +288,7 @@ fun GlassBottomDock(
                                         isHiddenForDrag = draggedDockIndex == index,
                                         hasNotificationDot = notificationBadges.containsKey(entry.app.packageName),
                                         onLaunch = { view, rect -> onLaunchApp(entry.app, view, rect) },
+                                        onSwipeUp = if (hasSwipeUp) { { onSwipeUpApp(entry.app) } } else null,
                                         onDragStart = { offset -> onDockDragStartApp(index, entry.app, offset) },
                                         onDrag = onDockDrag,
                                         onDragEnd = onDockDragEnd,

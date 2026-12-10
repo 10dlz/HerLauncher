@@ -1,5 +1,6 @@
 package com.herlauncher.app.ui.components
 
+import android.graphics.BitmapFactory
 import android.graphics.Rect
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -13,6 +14,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -41,11 +44,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
@@ -56,7 +61,9 @@ import androidx.compose.ui.unit.sp
 import com.herlauncher.app.icons.IconEngine
 import com.herlauncher.app.icons.IconShapeHelper
 import com.herlauncher.app.model.AppInfo
+import com.herlauncher.app.model.HomeItem
 import com.herlauncher.app.model.LauncherSettings
+import kotlin.math.abs
 
 @Composable
 fun AppIconTile(
@@ -73,6 +80,7 @@ fun AppIconTile(
     hasNotificationDot: Boolean = false,
     enableDrag: Boolean = true,
     onLaunch: (android.view.View, Rect?) -> Unit,
+    onSwipeUp: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
     onDragStart: ((Offset) -> Unit)? = null,
     onDrag: ((Offset) -> Unit)? = null,
@@ -148,6 +156,7 @@ fun AppIconTile(
 
     val scaledIconSize = iconSize * settings.iconScale
     val iconShape = remember(settings.iconShape) { IconShapeHelper.toComposeShape(settings.iconShape) }
+    val swipeUpPx = with(LocalDensity.current) { 28.dp.toPx() }
 
     val gestureModifier = Modifier
         .onGloballyPositioned { coords ->
@@ -161,6 +170,31 @@ fun AppIconTile(
                 launchPop = true
                 onLaunch(hostView, boundsRef[0])
             }
+        )
+        .then(
+            if (onSwipeUp != null) {
+                Modifier.pointerInput(app.key, swipeUpPx) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val start = down.position
+                        var triggered = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val ch = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed || ch.isConsumed) break
+                            val dx = ch.position.x - start.x
+                            val dy = ch.position.y - start.y
+                            if (!triggered && -dy > swipeUpPx && -dy > abs(dx) * 1.4f) {
+                                triggered = true
+                                ch.consume()
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onSwipeUp()
+                                break
+                            }
+                        }
+                    }
+                }
+            } else Modifier
         )
         .then(
             if (enableDrag && onDragStart != null && onDrag != null && onDragEnd != null) {
@@ -341,6 +375,111 @@ fun FloatingDragIcon(
                 text = label.take(1).uppercase(),
                 style = MaterialTheme.typography.titleLarge,
                 color = colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
+fun PinnedShortcutTile(
+    shortcut: HomeItem.PinnedShortcut,
+    settings: LauncherSettings,
+    showLabel: Boolean,
+    isHiddenForDrag: Boolean,
+    onLaunch: (Rect?) -> Unit,
+    onDragStart: (Offset) -> Unit,
+    onDrag: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.52f, stiffness = Spring.StiffnessMedium),
+        label = "pinned_sc_scale"
+    )
+    val iconShape = remember(settings.iconShape) { IconShapeHelper.toComposeShape(settings.iconShape) }
+    val scaledSize = 54.dp * settings.iconScale
+    val bmp = remember(shortcut.iconPath) {
+        shortcut.iconPath?.let { p ->
+            runCatching { BitmapFactory.decodeFile(p)?.asImageBitmap() }.getOrNull()
+        }
+    }
+    val tileWindowTopLeft = remember { arrayOf(Offset.Zero) }
+    val boundsRef = remember { arrayOfNulls<Rect>(1) }
+
+    Column(
+        modifier = modifier
+            .graphicsLayer { alpha = if (isHiddenForDrag) 0f else 1f }
+            .onGloballyPositioned { tileWindowTopLeft[0] = it.boundsInWindow().topLeft }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = { onLaunch(boundsRef[0]) }
+            )
+            .pointerInput(shortcut.id) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { localOffset ->
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onDragStart(tileWindowTopLeft[0] + localOffset)
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        onDrag(dragAmount)
+                    },
+                    onDragEnd = onDragEnd,
+                    onDragCancel = onDragCancel
+                )
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(scaledSize)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(iconShape)
+                .background(scheme.primaryContainer)
+                .onGloballyPositioned { coords ->
+                    val b = coords.boundsInWindow()
+                    boundsRef[0] = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (bmp != null) {
+                Image(bitmap = bmp, contentDescription = shortcut.label, modifier = Modifier.fillMaxSize())
+            } else {
+                Text(
+                    text = shortcut.label.take(1).uppercase(),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = scheme.onPrimaryContainer
+                )
+            }
+        }
+        if (showLabel) {
+            Spacer(modifier = Modifier.height(5.dp))
+            Text(
+                text = shortcut.label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 11.5.sp,
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.55f),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = 4f
+                    )
+                ),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }

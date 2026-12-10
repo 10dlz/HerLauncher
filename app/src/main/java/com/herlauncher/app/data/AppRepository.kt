@@ -95,7 +95,8 @@ class AppRepository(private val context: Context) {
                     userSerial = userSerial,
                     isWorkProfile = isWork,
                     isSystemApp = isSystem,
-                    firstInstallTime = activityInfo.firstInstallTime
+                    firstInstallTime = activityInfo.firstInstallTime,
+                    category = appInfo.category
                 )
             }
         }
@@ -174,6 +175,23 @@ class AppRepository(private val context: Context) {
                 null,
                 null,
                 option.userHandle
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    fun launchPinnedShortcut(
+        packageName: String,
+        shortcutId: String,
+        bounds: Rect? = null
+    ): Boolean {
+        return runCatching {
+            launcherApps.startShortcut(
+                packageName,
+                shortcutId,
+                bounds,
+                null,
+                Process.myUserHandle()
             )
             true
         }.getOrDefault(false)

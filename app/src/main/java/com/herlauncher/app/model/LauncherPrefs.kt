@@ -3,7 +3,8 @@ package com.herlauncher.app.model
 enum class ThemeMode(val title: String) {
     SYSTEM("Системная"),
     LIGHT("Светлая"),
-    DARK("Тёмная")
+    DARK("Тёмная"),
+    SCHEDULE("По расписанию")
 }
 
 enum class PaletteSource(val title: String, val subtitle: String) {
@@ -37,6 +38,13 @@ enum class IconThemeMode(val title: String, val subtitle: String) {
 enum class GlassStyle(val title: String) {
     LIQUID("Жидкое стекло"),
     FROSTED("Матовое")
+}
+
+enum class HomeHeaderStyle(val title: String, val subtitle: String) {
+    PIXEL_AT_A_GLANCE("Pixel", "Классическая строка «Самое главное»"),
+    EXPRESSIVE_CLOCK("Expressive", "Крупные часы, дата и плеер Material You"),
+    MEDIA_FOCUS("Медиа", "Дата рядом с текущим треком"),
+    COMPACT("Компактный", "Узкая стеклянная капсула сверху")
 }
 
 enum class AppAnimationStyle(val title: String, val subtitle: String) {
@@ -97,6 +105,8 @@ object MonetPresets {
 
 data class LauncherSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val darkScheduleStartHour: Int = 21,
+    val darkScheduleEndHour: Int = 7,
     val paletteSource: PaletteSource = PaletteSource.WALLPAPER_SYSTEM,
     val paletteStyle: PaletteStyle = PaletteStyle.TONAL_SPOT,
     val seedColorArgb: Int = MonetPresets.list.first().seedArgb,
@@ -107,13 +117,28 @@ data class LauncherSettings(
     val gridColumns: Int = 4,
     val gridRows: Int = 5,
     val drawerColumns: Int = 4,
+    val homeMainPage: Int = 0,
+    val lockHomeLayout: Boolean = false,
     val showHomeLabels: Boolean = true,
     val showDrawerLabels: Boolean = true,
     val showAtAGlance: Boolean = true,
+    val homeHeaderStyle: HomeHeaderStyle = HomeHeaderStyle.EXPRESSIVE_CLOCK,
     val showWeatherInAtAGlance: Boolean = true,
+    val showMediaInHeader: Boolean = true,
     val weatherCity: String = "",
+    val enableSmartFeedPage: Boolean = true,
+    val smartFeedShowMedia: Boolean = true,
+    val smartFeedShowControls: Boolean = true,
+    val smartFeedShowNote: Boolean = true,
     val showSearchInDock: Boolean = true,
     val showSuggestedAppsInDrawer: Boolean = true,
+    val showDrawerCategories: Boolean = true,
+    val hideHiddenTabCompletely: Boolean = false,
+    val lockHiddenWithBiometrics: Boolean = false,
+    val searchContactsEnabled: Boolean = false,
+    val searchSettingsEnabled: Boolean = true,
+    val enterLaunchesFirstResult: Boolean = true,
+    val hideKeyboardOnScroll: Boolean = true,
     val swipeDownAction: SwipeDownAction = SwipeDownAction.NOTIFICATIONS,
     val doubleTapToLock: Boolean = false,
     val showNotificationDots: Boolean = true,
@@ -121,12 +146,15 @@ data class LauncherSettings(
     val appAnimationStyle: AppAnimationStyle = AppAnimationStyle.PIXEL_SPRING,
     val animationSpeed: Float = 1.0f,
     val wallpaperZoomOnLaunch: Boolean = true,
+    val wallpaperParallax: Float = 0.45f,
     val dimWallpaperInDark: Boolean = true,
     val hideStatusBar: Boolean = false,
+    val glassWidgets: Boolean = true,
     val glassDock: GlassDockSettings = GlassDockSettings(),
     val hiddenAppKeys: Set<String> = emptySet(),
     val customLabels: Map<String, String> = emptyMap(),
     val customIconUriByKey: Map<String, String> = emptyMap(),
+    val customSwipeUpByKey: Map<String, String> = emptyMap(),
     val customWallpaperPath: String? = null,
     val useCustomWallpaperBackground: Boolean = false
 ) {

@@ -31,6 +31,20 @@ sealed interface HomeItem {
         override val spanY: Int = 1
     }
 
+    data class PinnedShortcut(
+        override val id: String,
+        override val page: Int,
+        override val row: Int,
+        override val col: Int,
+        val packageName: String,
+        val shortcutId: String,
+        val label: String,
+        val iconPath: String? = null
+    ) : HomeItem {
+        override val spanX: Int = 1
+        override val spanY: Int = 1
+    }
+
     data class FolderItem(
         override val id: String,
         override val page: Int,
@@ -72,7 +86,8 @@ data class LauncherLayout(
     val dockKeys: List<String> = emptyList(),
     val dockFolders: Map<String, HomeItem.FolderItem> = emptyMap(),
     val appLaunchCounts: Map<String, Int> = emptyMap(),
-    val recentAppKeys: List<String> = emptyList()
+    val recentAppKeys: List<String> = emptyList(),
+    val smartFeedNote: String = ""
 ) {
     companion object {
         const val DOCK_FOLDER_PREFIX = "folder:"
