@@ -7,9 +7,12 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.herlauncher.app.model.AiProvider
+import com.herlauncher.app.model.AiQwenPresets
 import com.herlauncher.app.model.AppAnimationStyle
 import com.herlauncher.app.model.AppInfo
 import com.herlauncher.app.model.BuiltInWidgetType
@@ -106,6 +109,17 @@ class LayoutStore(private val context: Context) {
         val CUSTOM_SWIPE_UP_JSON = stringPreferencesKey("custom_swipe_up_json")
         val CUSTOM_WALLPAPER_PATH = stringPreferencesKey("custom_wallpaper_path")
         val USE_CUSTOM_WALLPAPER_BG = booleanPreferencesKey("use_custom_wallpaper_bg")
+        val AI_ENABLED = booleanPreferencesKey("ai_enabled")
+        val AI_PROVIDER = stringPreferencesKey("ai_provider")
+        val AI_MODEL = stringPreferencesKey("ai_model")
+        val AI_API_KEY = stringPreferencesKey("ai_api_key")
+        val AI_BASE_URL = stringPreferencesKey("ai_base_url")
+        val AI_TRIAL_USED = intPreferencesKey("ai_trial_used")
+        val AI_TRIAL_MAX = intPreferencesKey("ai_trial_max")
+        val AI_TRIAL_RESETS_AT = longPreferencesKey("ai_trial_resets_at")
+        val AI_CAT_MOOD_AUTO = booleanPreferencesKey("ai_cat_mood_auto")
+        val AI_CAT_SOUND = booleanPreferencesKey("ai_cat_sound")
+        val AI_SPEAK_REPLIES = booleanPreferencesKey("ai_speak_replies")
     }
 
     private val layoutFile = File(context.filesDir, "her_layout.json")
@@ -191,7 +205,19 @@ class LayoutStore(private val context: Context) {
             customIconUriByKey = decodeStringMap(prefs[Keys.CUSTOM_ICONS_JSON]),
             customSwipeUpByKey = decodeStringMap(prefs[Keys.CUSTOM_SWIPE_UP_JSON]),
             customWallpaperPath = prefs[Keys.CUSTOM_WALLPAPER_PATH]?.takeIf { it.isNotBlank() },
-            useCustomWallpaperBackground = prefs[Keys.USE_CUSTOM_WALLPAPER_BG] ?: false
+            useCustomWallpaperBackground = prefs[Keys.USE_CUSTOM_WALLPAPER_BG] ?: false,
+            aiEnabled = prefs[Keys.AI_ENABLED] ?: true,
+            aiProvider = prefs[Keys.AI_PROVIDER]?.let { runCatching { AiProvider.valueOf(it) }.getOrNull() }
+                ?: AiProvider.OPENROUTER,
+            aiModel = prefs[Keys.AI_MODEL]?.takeIf { it.isNotBlank() } ?: AiQwenPresets.DEFAULT_MODEL_ID,
+            aiApiKey = prefs[Keys.AI_API_KEY] ?: "",
+            aiBaseUrl = prefs[Keys.AI_BASE_URL] ?: "",
+            aiTrialUsedCount = (prefs[Keys.AI_TRIAL_USED] ?: 0).coerceAtLeast(0),
+            aiTrialMaxCount = (prefs[Keys.AI_TRIAL_MAX] ?: 30).coerceAtLeast(1),
+            aiTrialResetsAtMs = prefs[Keys.AI_TRIAL_RESETS_AT] ?: 0L,
+            aiCatMoodAuto = prefs[Keys.AI_CAT_MOOD_AUTO] ?: true,
+            aiCatSoundEnabled = prefs[Keys.AI_CAT_SOUND] ?: true,
+            aiSpeakReplies = prefs[Keys.AI_SPEAK_REPLIES] ?: false
         )
     }
 
@@ -262,6 +288,17 @@ class LayoutStore(private val context: Context) {
             prefs[Keys.CUSTOM_SWIPE_UP_JSON] = encodeStringMap(updated.customSwipeUpByKey)
             prefs[Keys.CUSTOM_WALLPAPER_PATH] = updated.customWallpaperPath.orEmpty()
             prefs[Keys.USE_CUSTOM_WALLPAPER_BG] = updated.useCustomWallpaperBackground
+            prefs[Keys.AI_ENABLED] = updated.aiEnabled
+            prefs[Keys.AI_PROVIDER] = updated.aiProvider.name
+            prefs[Keys.AI_MODEL] = updated.aiModel.ifBlank { AiQwenPresets.DEFAULT_MODEL_ID }
+            prefs[Keys.AI_API_KEY] = updated.aiApiKey
+            prefs[Keys.AI_BASE_URL] = updated.aiBaseUrl
+            prefs[Keys.AI_TRIAL_USED] = updated.aiTrialUsedCount.coerceAtLeast(0)
+            prefs[Keys.AI_TRIAL_MAX] = updated.aiTrialMaxCount.coerceAtLeast(1)
+            prefs[Keys.AI_TRIAL_RESETS_AT] = updated.aiTrialResetsAtMs
+            prefs[Keys.AI_CAT_MOOD_AUTO] = updated.aiCatMoodAuto
+            prefs[Keys.AI_CAT_SOUND] = updated.aiCatSoundEnabled
+            prefs[Keys.AI_SPEAK_REPLIES] = updated.aiSpeakReplies
         }
     }
 
@@ -421,6 +458,13 @@ class LayoutStore(private val context: Context) {
         put("dimWallpaperInDark", s.dimWallpaperInDark)
         put("hideStatusBar", s.hideStatusBar)
         put("glassWidgets", s.glassWidgets)
+        put("aiEnabled", s.aiEnabled)
+        put("aiProvider", s.aiProvider.name)
+        put("aiModel", s.aiModel)
+        put("aiBaseUrl", s.aiBaseUrl)
+        put("aiCatMoodAuto", s.aiCatMoodAuto)
+        put("aiCatSoundEnabled", s.aiCatSoundEnabled)
+        put("aiSpeakReplies", s.aiSpeakReplies)
         put("glassDock", JSONObject().apply {
             put("enabled", s.glassDock.enabled)
             put("style", s.glassDock.style.name)
@@ -476,6 +520,13 @@ class LayoutStore(private val context: Context) {
                 dimWallpaperInDark = obj.optBoolean("dimWallpaperInDark", cur.dimWallpaperInDark),
                 hideStatusBar = obj.optBoolean("hideStatusBar", cur.hideStatusBar),
                 glassWidgets = obj.optBoolean("glassWidgets", cur.glassWidgets),
+                aiEnabled = obj.optBoolean("aiEnabled", cur.aiEnabled),
+                aiProvider = runCatching { AiProvider.valueOf(obj.optString("aiProvider")) }.getOrDefault(cur.aiProvider),
+                aiModel = obj.optString("aiModel").takeIf { it.isNotBlank() } ?: cur.aiModel,
+                aiBaseUrl = obj.optString("aiBaseUrl", cur.aiBaseUrl),
+                aiCatMoodAuto = obj.optBoolean("aiCatMoodAuto", cur.aiCatMoodAuto),
+                aiCatSoundEnabled = obj.optBoolean("aiCatSoundEnabled", cur.aiCatSoundEnabled),
+                aiSpeakReplies = obj.optBoolean("aiSpeakReplies", cur.aiSpeakReplies),
                 glassDock = if (g != null) cur.glassDock.copy(
                     enabled = g.optBoolean("enabled", cur.glassDock.enabled),
                     style = runCatching { GlassStyle.valueOf(g.optString("style")) }.getOrDefault(cur.glassDock.style),

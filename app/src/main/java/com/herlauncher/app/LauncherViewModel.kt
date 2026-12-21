@@ -17,6 +17,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
+import com.herlauncher.app.data.AiActionType
+import com.herlauncher.app.data.AiAssistantRepository
+import com.herlauncher.app.data.AiChatMessage
+import com.herlauncher.app.data.AiCommandParser
+import com.herlauncher.app.data.AiHistoryTurn
+import com.herlauncher.app.data.AiParsedReply
 import com.herlauncher.app.data.AppRepository
 import com.herlauncher.app.data.DeviceHealthSnapshot
 import com.herlauncher.app.data.DeviceToolsController
@@ -32,6 +38,7 @@ import com.herlauncher.app.data.WallpaperHelper
 import com.herlauncher.app.data.WeatherRepository
 import com.herlauncher.app.data.WeatherState
 import com.herlauncher.app.icons.IconEngine
+import com.herlauncher.app.model.AiProvider
 import com.herlauncher.app.model.AppAnimationStyle
 import com.herlauncher.app.model.AppInfo
 import com.herlauncher.app.model.AppShortcutOption
@@ -89,6 +96,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val wallpaperHelper = WallpaperHelper(context)
     private val weatherRepository = WeatherRepository()
     private val updateChecker = UpdateChecker()
+    private val aiRepository = AiAssistantRepository(context)
 
     val notificationBadges: StateFlow<Map<String, AppNotificationBadge>> = HerNotificationListenerService.badges
     val mediaState: StateFlow<MediaPlaybackState> = mediaControllerManager.state
@@ -103,6 +111,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private val _updateState = MutableStateFlow<UpdateCheckUiState>(UpdateCheckUiState.Idle)
     val updateState: StateFlow<UpdateCheckUiState> = _updateState.asStateFlow()
+
+    private val _aiMessages = MutableStateFlow<List<AiChatMessage>>(emptyList())
+    val aiMessages: StateFlow<List<AiChatMessage>> = _aiMessages.asStateFlow()
+
+    private val _aiIsThinking = MutableStateFlow(false)
+    val aiIsThinking: StateFlow<Boolean> = _aiIsThinking.asStateFlow()
+
+    private var aiRequestJob: Job? = null
 
     val appVersionName: String = runCatching {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.2.0"
@@ -175,6 +191,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         refreshDeviceSnapshot()
         refreshIconPacks()
         refreshDefaultHomeStatus()
+        refreshAiTrialStatus()
     }
 
     fun refreshDeviceSnapshot() {
@@ -1293,6 +1310,138 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setEnterLaunchesFirstResult(enabled: Boolean) = updatePrefs { it.copy(enterLaunchesFirstResult = enabled) }
     fun setHideKeyboardOnScroll(enabled: Boolean) = updatePrefs { it.copy(hideKeyboardOnScroll = enabled) }
 
+    fun setAiEnabled(enabled: Boolean) = updatePrefs { it.copy(aiEnabled = enabled) }
+    fun setAiProvider(provider: AiProvider) = updatePrefs { cur ->
+        val nextModel = if (cur.aiModel.isBlank() || cur.aiModel == cur.aiProvider.defaultModel) {
+            provider.defaultModel
+        } else {
+            cur.aiModel
+        }
+        cur.copy(aiProvider = provider, aiModel = nextModel)
+    }
+    fun setAiModel(model: String) = updatePrefs { it.copy(aiModel = model.trim()) }
+    fun setAiApiKey(apiKey: String) = updatePrefs { it.copy(aiApiKey = apiKey.trim()) }
+    fun setAiBaseUrl(baseUrl: String) = updatePrefs { it.copy(aiBaseUrl = baseUrl.trim()) }
+    fun setAiCatMoodAuto(enabled: Boolean) = updatePrefs { it.copy(aiCatMoodAuto = enabled) }
+    fun setAiCatSoundEnabled(enabled: Boolean) = updatePrefs { it.copy(aiCatSoundEnabled = enabled) }
+    fun setAiSpeakReplies(enabled: Boolean) = updatePrefs { it.copy(aiSpeakReplies = enabled) }
+
+    fun refreshAiTrialStatus() {
+        viewModelScope.launch {
+            val status = aiRepository.fetchTrialStatus() ?: return@launch
+            layoutStore.updateSettings { cur ->
+                cur.copy(
+                    aiTrialUsedCount = status.used,
+                    aiTrialMaxCount = status.max,
+                    aiTrialResetsAtMs = status.resetsAtMs
+                )
+            }
+        }
+    }
+
+    fun sendAiMessage(
+        prompt: String,
+        onActionExecuted: (AiParsedReply, AppInfo?) -> Unit
+    ) {
+        val clean = prompt.trim()
+        if (clean.isEmpty() || _aiIsThinking.value) return
+
+        val history = _aiMessages.value
+            .filter { !it.isError }
+            .takeLast(8)
+            .map { AiHistoryTurn(isUser = it.isUser, text = it.text) }
+
+        val userMsg = AiChatMessage(isUser = true, text = clean)
+        _aiMessages.value = _aiMessages.value + userMsg
+        _aiIsThinking.value = true
+
+        aiRequestJob?.cancel()
+        aiRequestJob = viewModelScope.launch {
+            try {
+                val curSettings = settings.value
+                val curApps = allApps.value
+                val curLayout = _layout.value
+                val reply = aiRepository.askAssistant(
+                    prompt = clean,
+                    history = history,
+                    settings = curSettings,
+                    allApps = curApps,
+                    getDisplayLabel = ::getDisplayLabel,
+                    recentKeys = curLayout.recentAppKeys,
+                    launchCounts = curLayout.appLaunchCounts,
+                    appVersionName = appVersionName
+                )
+
+                reply.trialStatus?.let { status ->
+                    layoutStore.updateSettings { prefs ->
+                        prefs.copy(
+                            aiTrialUsedCount = status.used,
+                            aiTrialMaxCount = status.max,
+                            aiTrialResetsAtMs = status.resetsAtMs
+                        )
+                    }
+                }
+
+                val matchedApp = if (reply.action == AiActionType.OPEN_APP) {
+                    AiCommandParser.resolveAppMatch(
+                        packageName = reply.packageName,
+                        appLabel = reply.appLabel,
+                        apps = curApps,
+                        getDisplayLabel = ::getDisplayLabel
+                    )
+                } else null
+
+                val actionBadge = when (reply.action) {
+                    AiActionType.TOGGLE_TORCH -> {
+                        deviceToolsController.toggleTorch()
+                        if (deviceToolsController.torchEnabled.value) "Фонарик включён" else "Фонарик переключён"
+                    }
+                    AiActionType.OPEN_INTERNET -> {
+                        deviceToolsController.openInternetPanel()
+                        "Панель Wi-Fi / Интернета"
+                    }
+                    AiActionType.OPEN_BLUETOOTH -> {
+                        deviceToolsController.openBluetoothSettings()
+                        "Настройки Bluetooth"
+                    }
+                    AiActionType.OPEN_VOLUME -> {
+                        deviceToolsController.openVolumePanel()
+                        "Панель громкости"
+                    }
+                    AiActionType.OPEN_SETTINGS -> "Настройки HerLauncher"
+                    else -> null
+                }
+
+                val assistantMsg = AiChatMessage(
+                    isUser = false,
+                    text = if (reply.action == AiActionType.OPEN_APP && matchedApp == null && !reply.isError) {
+                        "${reply.reply}\n(Приложение не найдено среди установленных)"
+                    } else reply.reply,
+                    launchedApp = matchedApp,
+                    executedActionLabel = actionBadge,
+                    usedModelLabel = reply.usedModel,
+                    isError = reply.isError
+                )
+                _aiMessages.value = _aiMessages.value + assistantMsg
+                onActionExecuted(reply, matchedApp)
+            } finally {
+                _aiIsThinking.value = false
+            }
+        }
+    }
+
+    fun cancelAiRequest() {
+        aiRequestJob?.cancel()
+        aiRequestJob = null
+        aiRepository.cancelActiveRequest()
+        _aiIsThinking.value = false
+    }
+
+    fun clearAiChat() {
+        cancelAiRequest()
+        _aiMessages.value = emptyList()
+    }
+
     fun setCustomSwipeUpApp(appKey: String, targetKey: String?) {
         updatePrefs { prefs ->
             val next = prefs.customSwipeUpByKey.toMutableMap()
@@ -1503,6 +1652,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         super.onCleared()
+        aiRepository.cancelActiveRequest()
         appRepository.dispose()
         mediaControllerManager.dispose()
         deviceToolsController.dispose()

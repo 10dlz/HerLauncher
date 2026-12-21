@@ -56,8 +56,10 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.herlauncher.app.R
 import com.herlauncher.app.icons.IconEngine
 import com.herlauncher.app.icons.IconShapeHelper
 import com.herlauncher.app.model.AppInfo
@@ -94,6 +96,7 @@ fun GlassBottomDock(
     onDockDragCancel: () -> Unit,
     onOpenSearch: () -> Unit,
     onVoiceSearch: () -> Unit,
+    onOpenAiAssistant: () -> Unit = {},
     onOpenStyle: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -344,8 +347,10 @@ fun GlassBottomDock(
                         isDark = isDark,
                         isGlass = glass.enabled,
                         isLiquid = isLiquid,
+                        showAiButton = settings.aiEnabled,
                         onOpenSearch = onOpenSearch,
                         onVoiceSearch = onVoiceSearch,
+                        onOpenAiAssistant = onOpenAiAssistant,
                         onOpenStyle = onOpenStyle,
                         onOpenSettings = onOpenSettings
                     )
@@ -360,8 +365,10 @@ private fun PixelSearchPill(
     isDark: Boolean,
     isGlass: Boolean,
     isLiquid: Boolean,
+    showAiButton: Boolean,
     onOpenSearch: () -> Unit,
     onVoiceSearch: () -> Unit,
+    onOpenAiAssistant: () -> Unit,
     onOpenStyle: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -417,10 +424,29 @@ private fun PixelSearchPill(
             color = scheme.onSurfaceVariant,
             modifier = Modifier.weight(1f)
         )
+        if (showAiButton) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(scheme.primary.copy(alpha = 0.16f))
+                    .border(1.dp, scheme.primary.copy(alpha = 0.35f), CircleShape)
+                    .clickable(onClick = onOpenAiAssistant),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.cat_hermax_main),
+                    contentDescription = "Котик HerMax ИИ",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(2.dp))
+        }
         IconButton(onClick = onVoiceSearch, modifier = Modifier.size(36.dp)) {
             Icon(
                 imageVector = Icons.Outlined.Mic,
-                contentDescription = "Голосовой поиск",
+                contentDescription = if (showAiButton) "Голосовой вопрос Котику HerMax" else "Голосовой поиск",
                 tint = scheme.onSurfaceVariant,
                 modifier = Modifier.size(19.dp)
             )

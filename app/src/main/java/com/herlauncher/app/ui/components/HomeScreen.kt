@@ -144,6 +144,7 @@ fun HomeScreen(
     onDoubleTapEmptySpace: () -> Unit,
     onOpenSearch: () -> Unit,
     onVoiceSearch: () -> Unit,
+    onOpenAiAssistant: () -> Unit = {},
     onOpenStyle: () -> Unit,
     onOpenSettings: () -> Unit,
     onDragDrawerDelta: (Float) -> Unit,
@@ -470,6 +471,7 @@ fun HomeScreen(
                     onDockDragCancel = onDragCancel,
                     onOpenSearch = onOpenSearch,
                     onVoiceSearch = onVoiceSearch,
+                    onOpenAiAssistant = onOpenAiAssistant,
                     onOpenStyle = onOpenStyle,
                     onOpenSettings = onOpenSettings
                 )

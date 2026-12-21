@@ -18,6 +18,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,15 +38,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Animation
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Palette
@@ -54,6 +58,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -84,15 +89,23 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.herlauncher.app.R
 import com.herlauncher.app.UpdateCheckUiState
 import com.herlauncher.app.data.BiometricAuthHelper
 import com.herlauncher.app.data.HerStoreUpdateInfo
+import com.herlauncher.app.model.AiProvider
+import com.herlauncher.app.model.AiQwenPresets
 import com.herlauncher.app.model.AppAnimationStyle
 import com.herlauncher.app.model.AppInfo
 import com.herlauncher.app.model.FolderPreviewStyle
@@ -116,6 +129,7 @@ import java.io.File
 enum class SettingsPage {
     MAIN,
     WALLPAPER_STYLE,
+    AI_ASSISTANT,
     ANIMATIONS,
     HOME_GESTURES,
     NOTIFICATIONS,
@@ -189,6 +203,16 @@ fun SettingsScreen(
     onSetHideStatusBar: (Boolean) -> Unit,
     onSetGlassWidgets: (Boolean) -> Unit,
     onUpdateGlass: ((GlassDockSettings) -> GlassDockSettings) -> Unit,
+    onSetAiEnabled: (Boolean) -> Unit = {},
+    onSetAiProvider: (AiProvider) -> Unit = {},
+    onSetAiModel: (String) -> Unit = {},
+    onSetAiApiKey: (String) -> Unit = {},
+    onSetAiBaseUrl: (String) -> Unit = {},
+    onSetAiCatMoodAuto: (Boolean) -> Unit = {},
+    onSetAiCatSoundEnabled: (Boolean) -> Unit = {},
+    onSetAiSpeakReplies: (Boolean) -> Unit = {},
+    onRefreshAiTrialStatus: () -> Unit = {},
+    onOpenAiAssistantNow: () -> Unit = {},
     onPickWallpaper: (Uri, Boolean) -> Unit,
     onClearCustomWallpaperBg: () -> Unit,
     onToggleHiddenApp: (String) -> Unit,
@@ -258,6 +282,27 @@ fun SettingsScreen(
                 onSetStyle = onSetAppAnimationStyle,
                 onSetSpeed = onSetAnimationSpeed,
                 onSetWallpaperZoom = onSetWallpaperZoomOnLaunch
+            )
+
+            SettingsPage.AI_ASSISTANT -> AiAssistantSubscreen(
+                settings = settings,
+                onBack = {
+                    if (initialPage == SettingsPage.AI_ASSISTANT) onClose()
+                    else currentPage = SettingsPage.MAIN
+                },
+                onSetAiEnabled = onSetAiEnabled,
+                onSetAiProvider = onSetAiProvider,
+                onSetAiModel = onSetAiModel,
+                onSetAiApiKey = onSetAiApiKey,
+                onSetAiBaseUrl = onSetAiBaseUrl,
+                onSetAiCatMoodAuto = onSetAiCatMoodAuto,
+                onSetAiCatSoundEnabled = onSetAiCatSoundEnabled,
+                onSetAiSpeakReplies = onSetAiSpeakReplies,
+                onRefreshTrial = onRefreshAiTrialStatus,
+                onOpenAssistantNow = {
+                    onClose()
+                    onOpenAiAssistantNow()
+                }
             )
 
             SettingsPage.HOME_GESTURES -> HomeAndGesturesSubscreen(
@@ -387,6 +432,12 @@ private fun PixelSettingsMainScreen(
                 title = "Обои и стиль",
                 subtitle = "Пресеты, цвета, жидкое стекло, значки",
                 onClick = { onNavigate(SettingsPage.WALLPAPER_STYLE) }
+            ),
+            SettingEntry(
+                icon = Icons.Outlined.AutoAwesome,
+                title = "Котик HerMax · ИИ-ассистент",
+                subtitle = "Qwen 3.5, пробный ИИ и свой API-ключ",
+                onClick = { onNavigate(SettingsPage.AI_ASSISTANT) }
             ),
             SettingEntry(
                 icon = Icons.Outlined.Animation,
@@ -1713,5 +1764,275 @@ private fun SettingsSwitchRow(
             )
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun AiAssistantSubscreen(
+    settings: LauncherSettings,
+    onBack: () -> Unit,
+    onSetAiEnabled: (Boolean) -> Unit,
+    onSetAiProvider: (AiProvider) -> Unit,
+    onSetAiModel: (String) -> Unit,
+    onSetAiApiKey: (String) -> Unit,
+    onSetAiBaseUrl: (String) -> Unit,
+    onSetAiCatMoodAuto: (Boolean) -> Unit,
+    onSetAiCatSoundEnabled: (Boolean) -> Unit,
+    onSetAiSpeakReplies: (Boolean) -> Unit,
+    onRefreshTrial: () -> Unit,
+    onOpenAssistantNow: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val clipboard = LocalClipboardManager.current
+    var apiKeyDraft by remember(settings.aiApiKey) { mutableStateOf(settings.aiApiKey) }
+    var modelDraft by remember(settings.aiModel) { mutableStateOf(settings.aiModel) }
+    var baseUrlDraft by remember(settings.aiBaseUrl) { mutableStateOf(settings.aiBaseUrl) }
+    var showApiKey by remember { mutableStateOf(false) }
+
+    SubscreenScaffold(title = "Котик HerMax · ИИ", onBack = onBack) {
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = scheme.primaryContainer.copy(alpha = 0.65f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.cat_hermax_main),
+                    contentDescription = "Котик HerMax",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(66.dp)
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Котик HerMax ИИ",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = scheme.onPrimaryContainer
+                    )
+                    Text(
+                        text = "Открывает приложения голосом и текстом, включает фонарик и отвечает на вопросы.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onPrimaryContainer.copy(alpha = 0.85f)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Button(
+            onClick = onOpenAssistantNow,
+            shape = CircleShape,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Открыть Котика HerMax")
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        SettingsSwitchRow(
+            title = "Показывать ИИ-ассистента",
+            subtitle = "Иконка котика в доке, меню и свайпе",
+            checked = settings.aiEnabled,
+            onCheckedChange = onSetAiEnabled
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = scheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (settings.hasCustomAiKey) "Активен ваш API-ключ" else "Пробный период (Бесплатный ИИ)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.primary
+                    )
+                    IconButton(onClick = onRefreshTrial, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = "Обновить лимит", modifier = Modifier.size(18.dp))
+                    }
+                }
+                if (!settings.hasCustomAiKey) {
+                    val progress = (settings.aiTrialRemaining.toFloat() / settings.aiTrialMaxCount.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(CircleShape)
+                    )
+                    Text(
+                        text = "Осталось ${settings.aiTrialRemaining} из ${settings.aiTrialMaxCount} бесплатных запросов (Qwen на сервере HerStore). После лимита или по желанию можно вставить свой ключ.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                } else {
+                    Text(
+                        text = "Запросы идут напрямую через ваш ключ (${settings.aiProvider.title}), пробный лимит не тратится.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        Text("Провайдер и модель (Qwen 3.5 по умолчанию)", style = MaterialTheme.typography.titleMedium, color = scheme.primary)
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AiProvider.entries.forEach { provider ->
+                FilterChip(
+                    selected = settings.aiProvider == provider,
+                    onClick = { onSetAiProvider(provider) },
+                    label = { Text(provider.title) },
+                    shape = CircleShape
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Text("Пресеты Qwen 3.5", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AiQwenPresets.list
+                .filter { settings.aiProvider == AiProvider.CUSTOM || it.provider == settings.aiProvider }
+                .forEach { preset ->
+                    FilterChip(
+                        selected = modelDraft.equals(preset.id, ignoreCase = true),
+                        onClick = {
+                            modelDraft = preset.id
+                            onSetAiModel(preset.id)
+                        },
+                        label = { Text(preset.label) },
+                        shape = CircleShape
+                    )
+                }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedTextField(
+            value = modelDraft,
+            onValueChange = {
+                modelDraft = it
+                onSetAiModel(it)
+            },
+            label = { Text("Модель ИИ") },
+            placeholder = { Text(AiQwenPresets.DEFAULT_MODEL_ID) },
+            singleLine = true,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedTextField(
+            value = apiKeyDraft,
+            onValueChange = {
+                apiKeyDraft = it
+                onSetAiApiKey(it)
+            },
+            label = { Text("Свой API-ключ (опционально)") },
+            placeholder = { Text("sk-or-v1-... или DashScope ключ") },
+            singleLine = true,
+            visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            trailingIcon = {
+                Row {
+                    IconButton(onClick = { showApiKey = !showApiKey }) {
+                        Icon(
+                            imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                            contentDescription = "Показать или скрыть ключ"
+                        )
+                    }
+                    if (apiKeyDraft.isBlank()) {
+                        IconButton(onClick = {
+                            val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                            if (pasted.isNotEmpty()) {
+                                apiKeyDraft = pasted
+                                onSetAiApiKey(pasted)
+                            }
+                        }) {
+                            Icon(Icons.Outlined.Key, contentDescription = "Вставить из буфера")
+                        }
+                    }
+                }
+            },
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (apiKeyDraft.isNotBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            TextButton(onClick = {
+                apiKeyDraft = ""
+                onSetAiApiKey("")
+            }) {
+                Text("Очистить ключ и вернуться на пробный период")
+            }
+        }
+
+        if (settings.aiProvider == AiProvider.CUSTOM || settings.aiBaseUrl.isNotBlank()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = baseUrlDraft,
+                onValueChange = {
+                    baseUrlDraft = it
+                    onSetAiBaseUrl(it)
+                },
+                label = { Text("Base URL (OpenAI-совместимый)") },
+                placeholder = { Text(settings.aiProvider.defaultBaseUrl) },
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        Text("Котик HerMax и голос", style = MaterialTheme.typography.titleMedium, color = scheme.primary)
+        Spacer(modifier = Modifier.height(4.dp))
+        SettingsSwitchRow(
+            title = "Эмоции котика HerMax",
+            subtitle = "Меняет образ когда слушает, думает и открывает",
+            checked = settings.aiCatMoodAuto,
+            onCheckedChange = onSetAiCatMoodAuto
+        )
+        SettingsSwitchRow(
+            title = "Звук «Мяу!» при нажатии",
+            subtitle = "Мяукает когда нажимаешь на котика в окне ИИ",
+            checked = settings.aiCatSoundEnabled,
+            onCheckedChange = onSetAiCatSoundEnabled
+        )
+        SettingsSwitchRow(
+            title = "Озвучивать ответы голосом",
+            subtitle = "Автоматически зачитывает ответы ассистента",
+            checked = settings.aiSpeakReplies,
+            onCheckedChange = onSetAiSpeakReplies
+        )
     }
 }
