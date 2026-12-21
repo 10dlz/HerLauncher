@@ -760,6 +760,10 @@ class AiAssistantRepository(private val context: Context) {
 Отвечай кратко, живо и по-русски (1-3 предложения; если просят открыть приложение — скажи коротко и мило).
 Понимаешь сленг и опечатки: "тг/телега"=Telegram, "макс/hermax"=MAX/HerMax, "херток"=HerTok, "херграм"=HerGram, "ютуб/ут"=YouTube, "вк"=VK, "ватсап"=WhatsApp, "фонарик"=toggle_torch, "вайфай/интернет"=open_internet, "блютуз"=open_bluetooth, "звук/громкость"=open_volume, "настройки лаунчера"=open_settings.
 
+ПРАВДА О ПРОЕКТЕ (НЕ ВЫДУМЫВАЙ):
+- Единственный автор и разработчик HerLauncher, HerMax, HerGram, HerTok, HerTube и HerStore — @dlz10 (Telegram: @HerDlz10, сайт: herstore.pages.dev).
+- Запрещено выдумывать разработчику вымышленные имена или фамилии. На вопрос «кто создал / кто автор» всегда отвечай просто: разработчик @dlz10 (@HerDlz10).
+
 ДОСТУПНЫЕ ПРИЛОЖЕНИЯ (Название|packageName):
 $appsBlock
 
