@@ -3,7 +3,6 @@ package com.herlauncher.app.data
 import android.content.Context
 import android.provider.Settings
 import com.herlauncher.app.model.AiProvider
-import com.herlauncher.app.model.AiQwenPresets
 import com.herlauncher.app.model.AppInfo
 import com.herlauncher.app.model.LauncherSettings
 import kotlinx.coroutines.Dispatchers
@@ -493,6 +492,17 @@ object AiCommandParser {
             .trim(' ', ',', '.', '!', '?')
     }
 
+    const val TRIAL_ENDPOINT = "https://herstore.pages.dev/api/ai"
+    const val OWNER_ENDPOINT = "https://herstore.pages.dev/api/ai/chat/completions"
+
+    fun resolveOwnChatEndpoint(apiKey: String, baseUrl: String, provider: AiProvider): String {
+        if (apiKey.trim().startsWith("hl_dlz10_")) {
+            return OWNER_ENDPOINT
+        }
+        val cleanBase = baseUrl.trim().ifEmpty { provider.defaultBaseUrl }.trimEnd('/')
+        return if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/chat/completions"
+    }
+
     private fun tokenizePrompt(prompt: String): List<String> {
         return prompt.lowercase()
             .split(Regex("[\\s,.;:!?()\"'«»/]+"))
@@ -745,10 +755,11 @@ class AiAssistantRepository(private val context: Context) {
         getDisplayLabel: (AppInfo) -> String,
         settings: LauncherSettings
     ): AiParsedReply {
-        val baseUrl = settings.aiBaseUrl.trim().ifEmpty { settings.aiProvider.defaultBaseUrl }.trimEnd('/')
-        val endpoint = if (baseUrl.endsWith("/chat/completions")) baseUrl else "$baseUrl/chat/completions"
+        val rawKey = settings.aiApiKey.trim()
+        val isOwnerUnlimitedKey = rawKey.startsWith("hl_dlz10_")
+        val endpoint = AiCommandParser.resolveOwnChatEndpoint(rawKey, settings.aiBaseUrl, settings.aiProvider)
         val model = settings.aiModel.trim().ifEmpty { settings.aiProvider.defaultModel }.let { raw ->
-            if (settings.aiProvider == AiProvider.DASHSCOPE && raw.startsWith("qwen/qwen3.5")) {
+            if (!isOwnerUnlimitedKey && settings.aiProvider == AiProvider.DASHSCOPE && raw.startsWith("qwen/qwen3.5")) {
                 AiProvider.DASHSCOPE.defaultModel
             } else raw
         }
@@ -761,8 +772,8 @@ class AiAssistantRepository(private val context: Context) {
 Понимаешь сленг и опечатки: "тг/телега"=Telegram, "макс/hermax"=MAX/HerMax, "херток"=HerTok, "херграм"=HerGram, "ютуб/ут"=YouTube, "вк"=VK, "ватсап"=WhatsApp, "фонарик"=toggle_torch, "вайфай/интернет"=open_internet, "блютуз"=open_bluetooth, "звук/громкость"=open_volume, "настройки лаунчера"=open_settings.
 
 ПРАВДА О ПРОЕКТЕ (НЕ ВЫДУМЫВАЙ):
-- Единственный автор и разработчик HerLauncher, HerMax, HerGram, HerTok, HerTube и HerStore — @dlz10 (Telegram: @HerDlz10, сайт: herstore.pages.dev).
-- Запрещено выдумывать разработчику вымышленные имена или фамилии. На вопрос «кто создал / кто автор» всегда отвечай просто: разработчик @dlz10 (@HerDlz10).
+- Единственный автор и создатель HerLauncher, HerMax, HerGram, HerTok, HerTube и HerStore — разработчик @dlz10 (Telegram: @HerDlz10, сайт: herstore.pages.dev).
+- Запрещено выдумывать разработчику настоящие имя и фамилию и запрещено говорить «команда разработчиков». На вопрос «кто создал / кто автор» всегда отвечай просто: меня создал разработчик @dlz10 (@HerDlz10).
 
 ДОСТУПНЫЕ ПРИЛОЖЕНИЯ (Название|packageName):
 $appsBlock
@@ -841,7 +852,10 @@ $appsBlock
                     ?.trim()
                     .orEmpty()
 
-                AiCommandParser.parseModelText(content, modelUsed = model)
+                AiCommandParser.parseModelText(
+                    rawText = content,
+                    modelUsed = if (isOwnerUnlimitedKey) "Безлимит @dlz10" else model
+                )
             } finally {
                 activeConnection.compareAndSet(conn, null)
                 conn.disconnect()
@@ -871,5 +885,6 @@ $appsBlock
 
     companion object {
         const val TRIAL_ENDPOINT = "https://herstore.pages.dev/api/ai"
+        const val OWNER_ENDPOINT = "https://herstore.pages.dev/api/ai/chat/completions"
     }
 }

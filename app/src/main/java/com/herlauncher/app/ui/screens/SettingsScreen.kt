@@ -1858,8 +1858,13 @@ private fun AiAssistantSubscreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val isOwnerKey = settings.aiApiKey.trim().startsWith("hl_dlz10_")
                     Text(
-                        text = if (settings.hasCustomAiKey) "Активен ваш API-ключ" else "Пробный период (Бесплатный ИИ)",
+                        text = when {
+                            isOwnerKey -> "Активен безлимит владельца (@dlz10)"
+                            settings.hasCustomAiKey -> "Активен ваш API-ключ"
+                            else -> "Пробный период (Бесплатный ИИ)"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         color = scheme.primary
                     )
@@ -1883,7 +1888,11 @@ private fun AiAssistantSubscreen(
                     )
                 } else {
                     Text(
-                        text = "Запросы идут напрямую через ваш ключ (${settings.aiProvider.title}), пробный лимит не тратится.",
+                        text = if (settings.aiApiKey.trim().startsWith("hl_dlz10_")) {
+                            "Запросы идут напрямую через ваш безлимитный сервер HerStore без ограничений и смены Base URL."
+                        } else {
+                            "Запросы идут напрямую через ваш ключ (${settings.aiProvider.title}), пробный лимит не тратится."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant
                     )

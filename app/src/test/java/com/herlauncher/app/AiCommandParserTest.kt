@@ -3,6 +3,7 @@ package com.herlauncher.app
 import com.herlauncher.app.data.AiActionType
 import com.herlauncher.app.data.AiCandidateApp
 import com.herlauncher.app.data.AiCommandParser
+import com.herlauncher.app.model.AiProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -83,5 +84,17 @@ class AiCommandParserTest {
 
         val byLabel = AiCommandParser.resolveCandidateMatch("", "калькулятор", sampleApps)
         assertEquals("com.google.android.calculator", byLabel?.packageName)
+    }
+
+    @Test
+    fun `owner unlimited key routes automatically without custom url`() {
+        assertEquals(
+            AiCommandParser.OWNER_ENDPOINT,
+            AiCommandParser.resolveOwnChatEndpoint("hl_dlz10_FdHMB9SEkmKYZNlNwjABdxX9", "", AiProvider.OPENROUTER)
+        )
+        assertEquals(
+            "https://openrouter.ai/api/v1/chat/completions",
+            AiCommandParser.resolveOwnChatEndpoint("sk-or-v1-abc", "", AiProvider.OPENROUTER)
+        )
     }
 }

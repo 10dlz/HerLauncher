@@ -309,7 +309,9 @@ fun AiAssistantOverlay(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val engineText = if (settings.hasCustomAiKey) {
+                    val engineText = if (settings.aiApiKey.trim().startsWith("hl_dlz10_")) {
+                        "Котик HerMax · Безлимит @dlz10"
+                    } else if (settings.hasCustomAiKey) {
                         "${shortModelName(settings.aiModel)} · Свой ключ"
                     } else if (settings.aiTrialRemaining > 0) {
                         "Котик HerMax · Пробный (${settings.aiTrialRemaining}/${settings.aiTrialMaxCount})"

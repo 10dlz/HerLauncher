@@ -77,4 +77,4 @@
 | **Пакет** | `com.herlauncher.app` |
 | **Android** | `8.0+` (`minSdk 26`, `targetSdk 35`) |
 | **Размер APK** | `2.06 МБ` (`2 156 473` байт) |
-| **SHA-256** | `4a475e88d462de9d5064990214828614ed242f57aaced9dbd18cf8ab4a6c51d9` |
+| **SHA-256** | `139c2b012a7fbe1fe707f6f7f7d9073752d1cf966e2ae7f5310b52361ce4c67a` |
