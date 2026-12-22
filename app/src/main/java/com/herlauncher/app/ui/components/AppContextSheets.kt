@@ -317,9 +317,11 @@ fun AppActionSheet(
 @Composable
 fun FolderActionSheet(
     folder: HomeItem.FolderItem,
+    isHomeFolder: Boolean = true,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
     onRename: (String) -> Unit,
+    onToggleLarge: () -> Unit = {},
     onRemove: () -> Unit
 ) {
     var nameDraft by remember(folder.id, folder.title) { mutableStateOf(folder.title) }
@@ -361,6 +363,16 @@ fun FolderActionSheet(
                             onOpen()
                         }
                     )
+                    if (isHomeFolder) {
+                        SheetRowItem(
+                            icon = Icons.Outlined.AspectRatio,
+                            title = if (folder.isLarge) "Обычная папка 1×1" else "Большая папка 2×2",
+                            onClick = {
+                                onDismiss()
+                                onToggleLarge()
+                            }
+                        )
+                    }
                     SheetRowItem(
                         icon = Icons.Outlined.RemoveCircleOutline,
                         title = "Удалить папку",
@@ -738,42 +750,50 @@ fun AddWidgetSheet(
             )
 
             if (selectedTab == 0) {
-                BuiltInWidgetType.entries.forEach { widgetType ->
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable {
-                                onDismiss()
-                                onSelectBuiltInWidget(widgetType)
-                            }
-                    ) {
-                        Row(
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(BuiltInWidgetType.entries, key = { it.name }) { widgetType ->
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable {
+                                    onDismiss()
+                                    onSelectBuiltInWidget(widgetType)
+                                }
                         ) {
-                            Column {
-                                Text(
-                                    text = widgetType.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "${widgetType.defaultSpanX}×${widgetType.defaultSpanY}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = widgetType.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${widgetType.subtitle} · ${widgetType.defaultSpanX}×${widgetType.defaultSpanY}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Icon(
+                                    imageVector = Icons.Outlined.Widgets,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.Outlined.Widgets,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
                         }
                     }
                 }

@@ -83,17 +83,28 @@ class WallpaperHelper(private val context: Context) {
                 } ?: return@withContext null
 
                 val scaled = scaleBitmapDown(ensureSoftwareBitmap(decoded), 1280)
-                FileOutputStream(customWallpaperFile).use { out ->
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                context.filesDir.listFiles { _, name ->
+                    name.startsWith("custom_wallpaper") && name.endsWith(".jpg")
+                }?.forEach { oldFile -> runCatching { oldFile.delete() } }
+
+                val destFile = File(context.filesDir, "custom_wallpaper_${System.currentTimeMillis()}.jpg")
+                FileOutputStream(destFile).use { out ->
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 92, out)
                 }
                 if (applyAsSystemWallpaper) {
                     runCatching {
                         WallpaperManager.getInstance(context).setBitmap(scaled)
                     }
                 }
-                customWallpaperFile.absolutePath to scaled
+                destFile.absolutePath to scaled
             }.getOrNull()
         }
+
+    fun hasStaticSystemWallpaper(): Boolean {
+        return runCatching {
+            WallpaperManager.getInstance(context).wallpaperInfo == null
+        }.getOrDefault(true)
+    }
 
     suspend fun loadSavedCustomWallpaper(path: String?): Bitmap? = withContext(Dispatchers.IO) {
         val target = path?.let { File(it) } ?: customWallpaperFile

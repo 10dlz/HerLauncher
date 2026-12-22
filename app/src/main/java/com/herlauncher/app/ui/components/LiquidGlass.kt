@@ -1,7 +1,12 @@
 package com.herlauncher.app.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
+import android.graphics.Shader
 import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -53,23 +58,30 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -80,26 +92,28 @@ import com.herlauncher.app.model.GlassStyle
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Apple-grade AGSL Liquid Crystal optical card/capsule shader (Android 13 / API 33+).
- * Implements:
- * - Exponential meniscus bend along analytical SDF normals (clear center, curved optical edge)
- * - True normal-shifted RGB prismatic dispersion fringes (no flat synthetic neon outlines)
- * - Directional asymmetric top-left Fresnel specular + soft bottom-right bounce
- * - Optional interactive touch ripple & micro-frosted internal sampling
+ * Thick optical Liquid Glass lens shader (Android 13 / API 33+):
+ * SDF rounded rect with cylindrical meniscus (`shift = maxShift * (1 - sqrt(1 - x^2))`),
+ * bezel ≈ half panel height, 40dp max shift, near-zero blur,
+ * visible edge-only RGB dispersion (0.85x / 1.0x / 1.15x of shift),
+ * <=5% tint, and thin bright top-left & bottom-right specular rim.
  */
 private const val LIQUID_CRYSTAL_CARD_AGSL = """
 uniform shader composable;
 uniform float2 size;
 uniform float cornerRadius;
-uniform float refraction;
-uniform float chromatic;
-uniform float frostMix;
-uniform float isDark;
+uniform float bezelPx;
+uniform float maxShiftPx;
+uniform float blurPx;
+uniform float rimPx;
+uniform float maxChromaPx;
 uniform float4 tintColor;
-uniform float4 touchData; // x, y, pressAmount, rimGlowEnabled
+uniform float rimEnabled;
+uniform float hasBackdrop;
 
 float sdRoundBox(float2 p, float2 b, float r) {
     float2 q = abs(p) - b + float2(r);
@@ -107,22 +121,27 @@ float sdRoundBox(float2 p, float2 b, float r) {
 }
 
 float2 sdfNormal(float2 p, float2 b, float r) {
-    float2 eps = float2(1.8, 0.0);
+    float2 eps = float2(1.5, 0.0);
     float dx = sdRoundBox(p + eps.xy, b, r) - sdRoundBox(p - eps.xy, b, r);
     float dy = sdRoundBox(p + eps.yx, b, r) - sdRoundBox(p - eps.yx, b, r);
     return normalize(float2(dx, dy) + float2(1e-5, 0.0));
 }
 
-half4 sampleSoft(float2 coord, float blurR) {
+half4 sampleBlur(float2 coord, float r) {
     float2 hi = max(size - float2(1.0), float2(1.0));
-    float2 c0 = clamp(coord, float2(0.0), hi);
-    if (blurR <= 0.25) return composable.eval(c0);
-    half4 s = composable.eval(c0) * 0.36;
-    s += composable.eval(clamp(coord + float2(blurR, 0.0), float2(0.0), hi)) * 0.16;
-    s += composable.eval(clamp(coord - float2(blurR, 0.0), float2(0.0), hi)) * 0.16;
-    s += composable.eval(clamp(coord + float2(0.0, blurR), float2(0.0), hi)) * 0.16;
-    s += composable.eval(clamp(coord - float2(0.0, blurR), float2(0.0), hi)) * 0.16;
-    return s;
+    float2 c = clamp(coord, float2(0.0), hi);
+    if (r <= 0.25) return composable.eval(c);
+    float d = r * 0.7071;
+    half4 acc = composable.eval(c) * 0.20;
+    acc += composable.eval(clamp(coord + float2(r, 0.0), float2(0.0), hi)) * 0.11;
+    acc += composable.eval(clamp(coord - float2(r, 0.0), float2(0.0), hi)) * 0.11;
+    acc += composable.eval(clamp(coord + float2(0.0, r), float2(0.0), hi)) * 0.11;
+    acc += composable.eval(clamp(coord - float2(0.0, r), float2(0.0), hi)) * 0.11;
+    acc += composable.eval(clamp(coord + float2(d, d), float2(0.0), hi)) * 0.09;
+    acc += composable.eval(clamp(coord + float2(-d, d), float2(0.0), hi)) * 0.09;
+    acc += composable.eval(clamp(coord + float2(d, -d), float2(0.0), hi)) * 0.09;
+    acc += composable.eval(clamp(coord + float2(-d, -d), float2(0.0), hi)) * 0.09;
+    return acc;
 }
 
 half4 main(float2 fragCoord) {
@@ -131,10 +150,10 @@ half4 main(float2 fragCoord) {
     }
 
     float2 hs = size * 0.5;
-    float r = clamp(cornerRadius, 4.0, min(hs.x, hs.y));
+    float r = clamp(cornerRadius, 1.0, min(hs.x, hs.y));
     float2 p = fragCoord - hs;
     float d = sdRoundBox(p, hs, r);
-    if (d > 1.5) {
+    if (d > 1.0) {
         return half4(0.0);
     }
 
@@ -142,51 +161,34 @@ half4 main(float2 fragCoord) {
     float depth = max(0.0, -d);
     float2 n = sdfNormal(p, hs, r);
 
-    // Exponential meniscus curve: crystal clear core, true optical refraction bend near perimeter
-    float meniscusScale = clamp(min(hs.x, hs.y) * 0.38, 10.0, 26.0);
-    float meniscus = exp(-depth / meniscusScale);
+    float effBezel = max(min(bezelPx, min(size.x, size.y) * 0.5), 1.0);
+    float x = 1.0 - clamp(depth / effBezel, 0.0, 1.0);
+    float arc = 1.0 - sqrt(max(0.0, 1.0 - x * x));
+    float shift = maxShiftPx * (arc * arc);
 
-    float touchRipple = 0.0;
-    if (touchData.z > 0.01) {
-        float distT = length(fragCoord - touchData.xy);
-        touchRipple = exp(-distT / 72.0) * touchData.z;
-    }
+    // Chromatic aberration ONLY where glass bends (shift > 0):
+    // sample R, G, B at 0.85, 1.0, 1.15 of primary radial shift.
+    float spread = maxChromaPx > 0.01 ? 0.15 : 0.0;
+    float2 boundsMax = max(size - float2(0.5), float2(0.5));
+    float2 coordR = clamp(fragCoord - n * (shift * (1.0 - spread)), float2(0.5), boundsMax);
+    float2 coordG = clamp(fragCoord - n * shift, float2(0.5), boundsMax);
+    float2 coordB = clamp(fragCoord - n * (shift * (1.0 + spread)), float2(0.5), boundsMax);
 
-    float bendPx = (meniscus * 25.0 + touchRipple * 10.0) * refraction;
-    float centerCompress = 1.0 - (0.022 * refraction * (1.0 - meniscus));
-    float2 baseCoord = (p * centerCompress + hs) - n * bendPx;
-
-    float disp = (meniscus * 10.5 + touchRipple * 4.5) * refraction * chromatic;
-    float blurPx = mix(0.0, 4.2, clamp(frostMix, 0.0, 1.0)) * (1.0 - meniscus * 0.55);
-
-    half4 colR = sampleSoft(baseCoord - n * disp, blurPx);
-    half4 colG = sampleSoft(baseCoord, blurPx);
-    half4 colB = sampleSoft(baseCoord + n * disp, blurPx);
+    half4 colR = blurPx > 0.25 ? sampleBlur(coordR, blurPx) : composable.eval(coordR);
+    half4 colG = blurPx > 0.25 ? sampleBlur(coordG, blurPx) : composable.eval(coordG);
+    half4 colB = blurPx > 0.25 ? sampleBlur(coordB, blurPx) : composable.eval(coordB);
     float3 rgb = float3(colR.r, colG.g, colB.b);
 
-    // Subtle internal tint veil (keeps glass luminous, never dull/muddy)
-    rgb = mix(rgb, tintColor.rgb, clamp(tintColor.a, 0.0, 0.72));
+    float tintAlpha = clamp(tintColor.a, 0.0, 0.45);
+    rgb = mix(rgb, tintColor.rgb, tintAlpha);
 
-    // Delicate top-down surface gloss
-    float verticalSheen = smoothstep(size.y * 0.65, 0.0, fragCoord.y) * (isDark > 0.5 ? 0.055 : 0.13);
-    rgb += float3(verticalSheen);
-
-    // Prismatic caustic sheen inside the meniscus band (only along curved catchlight)
-    float causticBand = smoothstep(12.0, 0.5, depth) * meniscus;
-    float keyDir = clamp(-n.x * 0.62 - n.y * 0.78, 0.0, 1.0);
-    float bounceDir = clamp(n.x * 0.58 + n.y * 0.81, 0.0, 1.0);
-    float3 prismCyan = float3(0.28, 0.78, 1.0);
-    float3 prismWarm = float3(1.0, 0.68, 0.28);
-    float prismPhase = smoothstep(0.0, 7.0, depth);
-    float3 caustic = mix(prismCyan, prismWarm, prismPhase) * causticBand * chromatic * 0.20 * (0.30 + 0.70 * max(keyDir, bounceDir));
-    rgb += caustic;
-
-    // Asymmetric Apple Fresnel specular rim (sharp 1.5px top-left catchlight, gentle bottom-right bounce)
-    if (touchData.w > 0.5) {
-        float rimMask = exp(-depth / 1.9) * inside;
-        float catchlight = pow(keyDir, 1.8) * 0.94 + pow(bounceDir, 2.2) * 0.44 + 0.08;
-        float rimIntensity = catchlight * rimMask * (isDark > 0.5 ? 0.58 : 0.86);
-        rgb += float3(rimIntensity);
+    if (rimEnabled > 0.5 && rimPx > 0.0) {
+        float rimBand = (1.0 - smoothstep(0.0, rimPx, depth)) * inside;
+        float diag = (-n.x - n.y) * 0.70710678;
+        float topLeft = pow(clamp(diag, 0.0, 1.0), 2.2);
+        float botRight = pow(clamp(-diag, 0.0, 1.0), 2.2);
+        float rimLight = clamp((0.06 + topLeft * 0.80 + botRight * 0.70) * rimBand, 0.0, 0.90);
+        rgb = mix(rgb, float3(1.0), rimLight);
     }
 
     return half4(clamp(rgb, 0.0, 1.0), inside);
@@ -243,50 +245,61 @@ half4 main(float2 fragCoord) {
     float2 hi = max(size - float2(1.0), float2(1.0));
     float2 baseCoord = clamp(fragCoord + rel * centerPull - edgeOffset, float2(0.0), hi);
 
-    float chromaWeight = meniscus * (0.38 + 0.62 * abs(n.y)) * activeAmount * refraction * chromatic;
-    float2 chromaShift = n * (7.2 * chromaWeight);
+    // Subtle edge-only RGB shift (no fake cyan/amber rainbow overlays)
+    float spread = meniscus * 0.20 * activeAmount * chromatic;
+    float2 dispVec = edgeOffset * spread;
 
-    half4 colR = composable.eval(clamp(baseCoord - chromaShift, float2(0.0), hi));
+    half4 colR = composable.eval(clamp(baseCoord + dispVec, float2(0.0), hi));
     half4 colG = composable.eval(baseCoord);
-    half4 colB = composable.eval(clamp(baseCoord + chromaShift, float2(0.0), hi));
+    half4 colB = composable.eval(clamp(baseCoord - dispVec, float2(0.0), hi));
 
     float3 rgb = float3(colR.r, colG.g, colB.b);
 
-    // Prismatic caustic sheen & asymmetric Apple Fresnel catchlight
-    float rim = exp(-depth / 2.2) * inside;
-    float keyDir = clamp(-n.x * 0.58 - n.y * 0.81, 0.0, 1.0);
-    float bounceDir = clamp(n.x * 0.55 + n.y * 0.83, 0.0, 1.0);
+    float rim = (1.0 - smoothstep(0.0, 2.6, depth)) * inside;
+    float diag = (-n.x - n.y) * 0.70710678;
+    float topLeft = pow(clamp(diag, 0.0, 1.0), 2.2);
+    float botRight = pow(clamp(-diag, 0.0, 1.0), 2.2);
+    float spec = rim * (0.08 + topLeft * 0.62 + botRight * 0.45) * activeAmount;
 
-    float3 cyanTint = float3(0.24, 0.78, 1.0);
-    float3 amberTint = float3(1.0, 0.64, 0.18);
-    float bandPhase = smoothstep(0.0, 6.0, depth);
-    float3 prism = mix(cyanTint, amberTint, bandPhase) * meniscus * (0.35 + 0.65 * max(keyDir, bounceDir)) * 0.36 * activeAmount * refraction * chromatic;
-
-    float spec = rim * (pow(keyDir, 1.8) * 0.88 + pow(bounceDir, 2.2) * 0.42 + 0.08) * activeAmount;
-    float3 glassLift = mix(float3(0.045), float3(0.115), 1.0 - isDark) * inside * activeAmount;
-
-    rgb = clamp(rgb + glassLift + prism + float3(spec * (isDark > 0.5 ? 0.58 : 0.78)), 0.0, 1.0);
-    float alpha = max(colG.a, inside * 0.28 * activeAmount);
-    return half4(rgb, alpha);
+    rgb = clamp(mix(rgb, float3(1.0), clamp(spec, 0.0, 0.65)), 0.0, 1.0);
+    return half4(rgb * colG.a, colG.a);
 }
 """
 
 /**
- * AGSL Metaball dual-pill liquid bridge shader (API 33+): smoothly melts Search Pill + Котик HerMax
- * or neighbouring droplets via polynomial smooth-min (smin) with prismatic chromatic dispersion!
+ * Unified AGSL optical Liquid Glass + Smooth-Min (drop coalescence) shader (API 33+):
+ * Combines the dock panel and circular/stretched search button via one unified SDF (`sminPoly`),
+ * applying identical physical lens refraction (`bezel` ≈ half panel height, `maxShift = 40dp`,
+ * `0.85 / 1.0 / 1.15` RGB edge-only dispersion, ~0 blur, <=5% tint, crisp top-left & bottom-right rim).
  */
 private const val LIQUID_METABALL_BRIDGE_AGSL = """
 uniform shader composable;
 uniform float2 size;
-uniform float4 pillRect;   // left, top, right, bottom
-uniform float4 orbCenterR; // cx, cy, radius, mergeAmount
-uniform float refraction;
-uniform float chromatic;
-uniform float isDark;
+uniform float4 pillRect;    // left, top, right, bottom (px)
+uniform float4 orbCenterR;  // cx, cy, fallbackR, mergeSmoothKPx (px)
+uniform float2 orbRadii;    // rx, ry (px)
+uniform float pillCornerRadius;
+uniform float bezelPx;
+uniform float maxShiftPx;
+uniform float blurPx;
+uniform float rimPx;
+uniform float maxChromaPx;
+uniform float4 tintColor;
+uniform float rimEnabled;
+uniform float hasBackdrop;
 
 float sdRoundBox(float2 p, float2 b, float r) {
     float2 q = abs(p) - b + float2(r);
     return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+float sdEllipseApprox(float2 p, float2 r) {
+    float2 sr = max(r, float2(1.0));
+    float2 np = p / sr;
+    float k0 = length(np);
+    if (k0 < 1e-4) return -min(sr.x, sr.y);
+    float k1 = length(p / (sr * sr));
+    return k0 * (k0 - 1.0) / max(k1, 1e-4);
 }
 
 float sminPoly(float a, float b, float k) {
@@ -297,50 +310,138 @@ float sminPoly(float a, float b, float k) {
 
 float sdDual(float2 frag) {
     float2 pCenter = (pillRect.xy + pillRect.zw) * 0.5;
-    float2 pHalf = max((pillRect.zw - pillRect.xy) * 0.5, float2(4.0));
-    float dPill = sdRoundBox(frag - pCenter, pHalf, min(pHalf.x, pHalf.y));
-    float dOrb = length(frag - orbCenterR.xy) - max(orbCenterR.z, 4.0);
+    float2 pHalf = max((pillRect.zw - pillRect.xy) * 0.5, float2(1.0));
+    float r = min(pillCornerRadius, min(pHalf.x, pHalf.y));
+    float dPill = sdRoundBox(frag - pCenter, pHalf, r);
+    float2 activeR = max(orbRadii, float2(max(orbCenterR.z, 1.0)));
+    float dOrb = sdEllipseApprox(frag - orbCenterR.xy, activeR);
     return sminPoly(dPill, dOrb, orbCenterR.w);
 }
 
 half4 main(float2 fragCoord) {
     if (size.x <= 2.0 || size.y <= 2.0) return half4(0.0);
     float d = sdDual(fragCoord);
-    if (d > 2.0) return half4(0.0);
+    if (d > 1.5) return half4(0.0);
 
     float inside = 1.0 - smoothstep(-1.0, 1.0, d);
     float depth = max(0.0, -d);
-    float2 eps = float2(1.8, 0.0);
-    float2 n = normalize(float2(
+    float2 eps = float2(1.0, 0.0);
+    float2 grad = float2(
         sdDual(fragCoord + eps.xy) - sdDual(fragCoord - eps.xy),
         sdDual(fragCoord + eps.yx) - sdDual(fragCoord - eps.yx)
-    ) + float2(1e-5, 0.0));
+    ) / (2.0 * eps.x);
+    float gradLen = length(grad);
+    float2 n = gradLen > 1e-4 ? (grad / gradLen) : float2(0.0, -1.0);
+    float saddleFade = smoothstep(0.0, 0.45, gradLen);
 
-    float meniscus = exp(-depth / 15.0);
-    float2 bend = n * (meniscus * 22.0 * refraction);
-    float disp = meniscus * 9.5 * refraction * chromatic;
-    float2 hi = max(size - float2(1.0), float2(1.0));
+    float2 pHalf = max((pillRect.zw - pillRect.xy) * 0.5, float2(1.0));
+    float2 activeR = max(orbRadii, float2(max(orbCenterR.z, 1.0)));
+    float effBezel = max(min(bezelPx, min(pHalf.y, min(activeR.x, activeR.y))), 1.0);
+    float x = 1.0 - clamp(depth / effBezel, 0.0, 1.0);
+    float arc = 1.0 - sqrt(max(0.0, 1.0 - x * x));
+    float shift = maxShiftPx * (arc * arc) * saddleFade;
 
-    half4 colR = composable.eval(clamp(fragCoord - bend - n * disp, float2(0.0), hi));
-    half4 colG = composable.eval(clamp(fragCoord - bend, float2(0.0), hi));
-    half4 colB = composable.eval(clamp(fragCoord - bend + n * disp, float2(0.0), hi));
+    float tintAlpha = clamp(tintColor.a, 0.0, 0.05);
+    float3 rgb = tintColor.rgb;
+    float rimContrib = 0.0;
 
-    float3 rgb = float3(colR.r, colG.g, colB.b);
-    float3 veil = isDark > 0.5 ? float3(0.08, 0.09, 0.14) : float3(0.95, 0.97, 1.0);
-    rgb = mix(rgb, veil, isDark > 0.5 ? 0.24 : 0.28);
+    if (hasBackdrop > 0.5) {
+        // Chromatic aberration ONLY where glass bends (shift > 0):
+        // sample R, G, B at 0.85, 1.0, 1.15 of primary radial shift.
+        float spread = maxChromaPx > 0.01 ? 0.15 : 0.0;
+        float2 boundsMax = max(size - float2(0.5), float2(0.5));
+        float2 coordR = clamp(fragCoord - n * (shift * (1.0 - spread)), float2(0.5), boundsMax);
+        float2 coordG = clamp(fragCoord - n * shift, float2(0.5), boundsMax);
+        float2 coordB = clamp(fragCoord - n * (shift * (1.0 + spread)), float2(0.5), boundsMax);
 
-    float keyDir = clamp(-n.x * 0.62 - n.y * 0.78, 0.0, 1.0);
-    float bounceDir = clamp(n.x * 0.58 + n.y * 0.81, 0.0, 1.0);
-    float rimMask = exp(-depth / 1.9) * inside;
-    float catchlight = pow(keyDir, 1.8) * 0.92 + pow(bounceDir, 2.2) * 0.42 + 0.08;
-    rgb += float3(catchlight * rimMask * (isDark > 0.5 ? 0.55 : 0.82));
+        half4 colR = composable.eval(coordR);
+        half4 colG = composable.eval(coordG);
+        half4 colB = composable.eval(coordB);
+        rgb = float3(colR.r, colG.g, colB.b);
+        rgb = mix(rgb, tintColor.rgb, tintAlpha);
+    }
 
-    float3 prism = mix(float3(0.28, 0.78, 1.0), float3(1.0, 0.65, 0.24), smoothstep(0.0, 6.0, depth));
-    rgb += prism * meniscus * chromatic * 0.18 * (0.3 + 0.7 * max(keyDir, bounceDir));
+    if (rimEnabled > 0.5 && rimPx > 0.0) {
+        float rimBand = (1.0 - smoothstep(0.0, rimPx, depth)) * inside;
+        float diag = (-n.x - n.y) * 0.70710678;
+        float topLeft = pow(clamp(diag, 0.0, 1.0), 2.2);
+        float botRight = pow(clamp(-diag, 0.0, 1.0), 2.2);
+        rimContrib = clamp((0.06 + topLeft * 0.80 + botRight * 0.70) * rimBand, 0.0, 0.90);
+        rgb = mix(rgb, float3(1.0), rimContrib);
+    }
 
-    return half4(clamp(rgb, 0.0, 1.0), inside);
+    float outAlpha = hasBackdrop > 0.5
+        ? inside
+        : clamp(max(tintAlpha, rimContrib), 0.0, 0.92) * inside;
+    return half4(clamp(rgb, 0.0, 1.0) * outAlpha, outAlpha);
 }
 """
+
+private object CheckerboardCache {
+    @Volatile
+    private var cachedCellPx: Int = -1
+    @Volatile
+    private var cachedShader: BitmapShader? = null
+    private val localMatrix = Matrix()
+    private val fillPaint = Paint().apply { isFilterBitmap = false }
+
+    fun draw(canvas: android.graphics.Canvas, width: Float, height: Float, originX: Float, originY: Float, cellPx: Int) {
+        var shader = cachedShader
+        if (shader == null || cachedCellPx != cellPx) {
+            synchronized(this) {
+                if (cachedShader == null || cachedCellPx != cellPx) {
+                    val tileSide = cellPx * 2
+                    val tile = Bitmap.createBitmap(tileSide, tileSide, Bitmap.Config.ARGB_8888)
+                    val c = android.graphics.Canvas(tile)
+                    val p = Paint()
+                    p.color = 0xFFE7ECF2.toInt()
+                    c.drawRect(0f, 0f, tileSide.toFloat(), tileSide.toFloat(), p)
+                    p.color = 0xFF232934.toInt()
+                    c.drawRect(cellPx.toFloat(), 0f, tileSide.toFloat(), cellPx.toFloat(), p)
+                    c.drawRect(0f, cellPx.toFloat(), cellPx.toFloat(), tileSide.toFloat(), p)
+                    p.color = 0x40141820
+                    p.strokeWidth = 1f
+                    c.drawLine(0f, 0f, tileSide.toFloat(), 0f, p)
+                    c.drawLine(0f, cellPx.toFloat(), tileSide.toFloat(), cellPx.toFloat(), p)
+                    c.drawLine(0f, 0f, 0f, tileSide.toFloat(), p)
+                    c.drawLine(cellPx.toFloat(), 0f, cellPx.toFloat(), tileSide.toFloat(), p)
+                    shader = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+                    cachedShader = shader
+                    cachedCellPx = cellPx
+                } else {
+                    shader = cachedShader
+                }
+            }
+        }
+        val activeShader = shader ?: return
+        synchronized(fillPaint) {
+            localMatrix.setTranslate(-originX, -originY)
+            activeShader.setLocalMatrix(localMatrix)
+            fillPaint.shader = activeShader
+            canvas.drawRect(0f, 0f, width, height, fillPaint)
+        }
+    }
+}
+
+/**
+ * Draws a coordinate-aligned debug checkerboard across this canvas matching [windowBounds]
+ * in a single GPU-repeated BitmapShader draw call so panning/scrolling stays 60-120fps.
+ */
+fun DrawScope.drawDebugCheckerboard(
+    windowBounds: Rect,
+    cellSizePx: Float
+) {
+    if (cellSizePx <= 1f || size.width <= 0f || size.height <= 0f) return
+    val cellPx = cellSizePx.roundToInt().coerceIn(4, 256)
+    CheckerboardCache.draw(
+        canvas = drawContext.canvas.nativeCanvas,
+        width = size.width,
+        height = size.height,
+        originX = windowBounds.left,
+        originY = windowBounds.top,
+        cellPx = cellPx
+    )
+}
 
 /**
  * Draws a screen-aligned crop of [backdrop] into this node's coordinate space so any floating
@@ -351,13 +452,14 @@ internal fun DrawScope.drawScreenAlignedWallpaper(
     windowBounds: Rect,
     screenWidthPx: Float,
     screenHeightPx: Float,
-    parallaxOffsetPx: Float = 0f
+    parallaxOffsetPx: Float = 0f,
+    backdropScaleFactor: Float = 1f
 ) {
     if (screenWidthPx <= 1f || screenHeightPx <= 1f || backdrop.width <= 0 || backdrop.height <= 0) return
     val scale = max(
         screenWidthPx / backdrop.width.toFloat(),
         screenHeightPx / backdrop.height.toFloat()
-    )
+    ) * backdropScaleFactor.coerceIn(1f, 1.3f)
     val drawnW = backdrop.width * scale
     val drawnH = backdrop.height * scale
     val originX = (screenWidthPx - drawnW) * 0.5f - parallaxOffsetPx
@@ -374,9 +476,9 @@ internal fun DrawScope.drawScreenAlignedWallpaper(
 }
 
 /**
- * Reusable Apple-grade Crystal Liquid Glass surface.
- * Measures its exact screen coordinates so it bends the underlying wallpaper pixels in real time
- * (via AGSL on Android 13+) while keeping child text & icons 100% crisp and legible on top.
+ * Thick refractive glass surface.
+ * Measures exact screen coordinates so it bends underlying pixels (debug checkerboard or real
+ * wallpaper) along the 20dp SDF bezel while keeping child icons sharp on top.
  */
 @Composable
 fun CrystalGlassSurface(
@@ -391,6 +493,9 @@ fun CrystalGlassSurface(
     parallaxOffsetPx: Float = 0f,
     enableTouchRefraction: Boolean = false,
     forceEnableGlass: Boolean = false,
+    debugCheckerboard: Boolean = false,
+    opticalPanelMode: Boolean = false,
+    backdropScaleFactor: Float = 1f,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -401,14 +506,6 @@ fun CrystalGlassSurface(
 
     var windowBounds by remember { mutableStateOf(Rect.Zero) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
-    var touchOffset by remember { mutableStateOf(Offset.Zero) }
-    var isTouching by remember { mutableStateOf(false) }
-
-    val pressAmount by animateFloatAsState(
-        targetValue = if (enableTouchRefraction && isTouching) 1f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "crystal_touch_press"
-    )
 
     val crystalShader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -421,152 +518,135 @@ fun CrystalGlassSurface(
     val screenH = hostView.rootView?.height?.takeIf { it > 0 }?.toFloat()
         ?: hostView.resources.displayMetrics.heightPixels.toFloat()
 
-    val baseTintAlpha = if (!isGlassActive) {
-        0.92f
-    } else if (isLiquid) {
-        (glass.opacity * 0.55f + glass.tintStrength * 0.45f).coerceIn(0.08f, 0.62f)
-    } else {
-        (glass.opacity * 0.72f + glass.tintStrength * 0.35f).coerceIn(0.18f, 0.78f)
-    }
+    val mediumBitmap = if (isLiquid) (backdrop ?: blurredBackdrop) else (blurredBackdrop ?: backdrop)
+    val hasVisualBackdrop = debugCheckerboard || mediumBitmap != null
 
     val cornerPx = with(density) { cornerRadiusDp.dp.toPx() }
-    val frostMix = if (isLiquid) (glass.blurRadiusDp / 40f).coerceIn(0f, 0.55f) else 0.75f
+    val bezelPx = with(density) { (if (opticalPanelMode) 48.dp else 18.dp).toPx() }
+    val maxShiftPx = with(density) { (if (opticalPanelMode) 40.dp else 16.dp).toPx() }
+    val blurPx = if (opticalPanelMode) 0f else with(density) { (if (isLiquid) 1.5.dp else 6.dp).toPx() }
+    val rimPx = with(density) { 1.3.dp.toPx() }
+    val maxChromaPx = with(density) { 1.dp.toPx() } * glass.chromaticDispersion.coerceIn(0f, 1f)
+    val clampedTintAlpha = if (opticalPanelMode) {
+        if (!isGlassActive) 0.05f else tintColor.alpha.coerceIn(0f, 0.05f).let { if (it <= 0.005f) 0.04f else it }
+    } else if (!hasVisualBackdrop) {
+        max(tintColor.alpha, glass.opacity).coerceIn(0.20f, 0.44f)
+    } else {
+        (tintColor.alpha.takeIf { it > 0.02f } ?: glass.opacity).coerceIn(0.10f, 0.30f)
+    }
+    val cellSizePx = with(density) { 16.dp.toPx() }
+
+    val cachedRenderEffect = remember(
+        crystalShader,
+        isGlassActive,
+        isLiquid,
+        boxSize,
+        cornerPx,
+        bezelPx,
+        maxShiftPx,
+        blurPx,
+        rimPx,
+        maxChromaPx,
+        tintColor,
+        clampedTintAlpha,
+        glass.borderGlow
+    ) {
+        when {
+            isGlassActive && isLiquid && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                crystalShader != null && boxSize.width > 2 && boxSize.height > 2 -> {
+                runCatching {
+                    crystalShader.setFloatUniform("size", boxSize.width.toFloat(), boxSize.height.toFloat())
+                    crystalShader.setFloatUniform("cornerRadius", cornerPx)
+                    crystalShader.setFloatUniform("bezelPx", bezelPx)
+                    crystalShader.setFloatUniform("maxShiftPx", maxShiftPx)
+                    crystalShader.setFloatUniform("blurPx", blurPx)
+                    crystalShader.setFloatUniform("rimPx", rimPx)
+                    crystalShader.setFloatUniform("maxChromaPx", maxChromaPx)
+                    crystalShader.setFloatUniform(
+                        "tintColor",
+                        tintColor.red,
+                        tintColor.green,
+                        tintColor.blue,
+                        clampedTintAlpha
+                    )
+                    crystalShader.setFloatUniform("rimEnabled", if (glass.borderGlow) 1f else 0f)
+                    RenderEffect
+                        .createRuntimeShaderEffect(crystalShader, "composable")
+                        .asComposeRenderEffect()
+                }.getOrNull()
+            }
+            isGlassActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx >= 1f -> {
+                runCatching {
+                    RenderEffect
+                        .createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
+                        .asComposeRenderEffect()
+                }.getOrNull()
+            }
+            else -> null
+        }
+    }
 
     Box(
         modifier = modifier
             .onGloballyPositioned { coords ->
-                windowBounds = coords.boundsInWindow()
+                val bounds = coords.boundsInWindow()
+                if (bounds != windowBounds) windowBounds = bounds
             }
-            .onSizeChanged { boxSize = it }
-            .then(
-                if (elevationDp > 0.dp) {
-                    Modifier.shadow(
-                        elevation = elevationDp,
-                        shape = shape,
-                        ambientColor = Color.Black.copy(alpha = 0.24f),
-                        spotColor = Color.Black.copy(alpha = 0.22f)
-                    )
-                } else Modifier
-            )
+            .onSizeChanged { if (it != boxSize) boxSize = it }
             .clip(shape)
-            .then(
-                if (enableTouchRefraction) {
-                    Modifier.pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            touchOffset = down.position
-                            isTouching = true
-                            do {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                val ch = event.changes.firstOrNull()
-                                if (ch != null) {
-                                    touchOffset = ch.position
-                                }
-                            } while (event.changes.any { it.pressed })
-                            isTouching = false
-                        }
-                    }
-                } else Modifier
-            )
     ) {
-        // Optical Refraction Medium Layer (runs AGSL shader strictly on the backdrop slice)
-        val mediumBitmap = if (isLiquid) (backdrop ?: blurredBackdrop) else (blurredBackdrop ?: backdrop)
+        val effectModifier = if (cachedRenderEffect != null) {
+            Modifier.graphicsLayer { renderEffect = cachedRenderEffect }
+        } else Modifier
 
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .then(
-                    if (isGlassActive && isLiquid && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        crystalShader != null && boxSize.width > 2 && boxSize.height > 2
-                    ) {
-                        Modifier.graphicsLayer {
-                            runCatching {
-                                crystalShader.setFloatUniform("size", boxSize.width.toFloat(), boxSize.height.toFloat())
-                                crystalShader.setFloatUniform("cornerRadius", cornerPx)
-                                crystalShader.setFloatUniform(
-                                    "refraction",
-                                    glass.refractionStrength.coerceIn(0.15f, 1.35f)
-                                )
-                                crystalShader.setFloatUniform(
-                                    "chromatic",
-                                    glass.chromaticDispersion.coerceIn(0f, 1.35f)
-                                )
-                                crystalShader.setFloatUniform("frostMix", frostMix)
-                                crystalShader.setFloatUniform("isDark", if (isDark) 1f else 0f)
-                                crystalShader.setFloatUniform(
-                                    "tintColor",
-                                    tintColor.red,
-                                    tintColor.green,
-                                    tintColor.blue,
-                                    baseTintAlpha
-                                )
-                                crystalShader.setFloatUniform(
-                                    "touchData",
-                                    touchOffset.x,
-                                    touchOffset.y,
-                                    pressAmount,
-                                    if (glass.borderGlow) 1f else 0f
-                                )
-                                renderEffect = RenderEffect
-                                    .createRuntimeShaderEffect(crystalShader, "composable")
-                                    .asComposeRenderEffect()
-                            }
-                        }
-                    } else Modifier
-                )
+                .then(effectModifier)
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                if (isGlassActive && mediumBitmap != null && windowBounds != Rect.Zero) {
+                if (debugCheckerboard && windowBounds != Rect.Zero) {
+                    drawDebugCheckerboard(windowBounds = windowBounds, cellSizePx = cellSizePx)
+                } else if (mediumBitmap != null && windowBounds != Rect.Zero) {
                     drawScreenAlignedWallpaper(
                         backdrop = mediumBitmap,
                         windowBounds = windowBounds,
                         screenWidthPx = screenW,
                         screenHeightPx = screenH,
-                        parallaxOffsetPx = parallaxOffsetPx
+                        parallaxOffsetPx = parallaxOffsetPx,
+                        backdropScaleFactor = backdropScaleFactor
                     )
-                    if (!isLiquid || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                        // Clean fallback wash when AGSL is absent or FROSTED style active
-                        drawRect(color = tintColor.copy(alpha = baseTintAlpha))
-                    }
                 } else {
-                    drawRect(
-                        color = tintColor.copy(alpha = if (isGlassActive) baseTintAlpha else 0.92f)
-                    )
+                    drawRect(color = tintColor.copy(alpha = clampedTintAlpha))
                 }
 
-                // Fallback directional Apple Fresnel rim light on API < 33 or FROSTED style
-                if (isGlassActive && glass.borderGlow &&
-                    (!isLiquid || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || crystalShader == null)
-                ) {
-                    val cr = CornerRadius(
-                        cornerPx.coerceAtMost(minOf(size.width, size.height) * 0.5f),
-                        cornerPx.coerceAtMost(minOf(size.width, size.height) * 0.5f)
-                    )
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = if (isDark) 0.52f else 0.84f),
-                                Color.White.copy(alpha = 0.08f),
-                                Color.White.copy(alpha = if (isDark) 0.24f else 0.48f)
-                            ),
-                            start = Offset.Zero,
-                            end = Offset(size.width, size.height)
-                        ),
-                        cornerRadius = cr,
-                        style = Stroke(width = 1.4.dp.toPx())
-                    )
+                // On Android < 13 (or FROSTED style), overlay simple flat tint
+                if (hasVisualBackdrop && (!isLiquid || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)) {
+                    drawRect(color = tintColor.copy(alpha = clampedTintAlpha))
                 }
             }
         }
 
-        // Foreground UI stays razor-sharp above optical lens
+        if (!opticalPanelMode && !hasVisualBackdrop && glass.borderGlow) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .border(
+                        width = 0.8.dp,
+                        color = (if (isDark) Color.White else Color.White).copy(alpha = if (isDark) 0.22f else 0.45f),
+                        shape = shape
+                    )
+            )
+        }
+
         content()
     }
 }
 
 /**
- * Dual-pill metaball glass canvas layer for [pillBounds] + [orbBounds] over [backdrop].
- * Physically melts the Search capsule and Котик HerMax orb with `smin` on touch/merge.
+ * Unified metaball glass canvas layer for [pillBounds] + [orbBounds].
+ * Physically merges panel & circular search button via one `sminPoly` SDF and applies the
+ * exact thick optical refraction + RGB dispersion on Android 13+, or simple blur + tint below.
  */
 @Composable
 fun LiquidMetaballBridgeBackdrop(
@@ -578,9 +658,15 @@ fun LiquidMetaballBridgeBackdrop(
     backdrop: ImageBitmap?,
     containerBounds: Rect,
     parallaxOffsetPx: Float = 0f,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cornerRadiusDp: Float = 36f,
+    blurredBackdrop: ImageBitmap? = null,
+    tintColor: Color = if (isDark) Color(0xFF10131C).copy(alpha = 0.04f) else Color.White.copy(alpha = 0.04f),
+    debugCheckerboard: Boolean = false,
+    backdropScaleFactor: Float = 1f
 ) {
     val hostView = LocalView.current
+    val density = LocalDensity.current
     val screenW = hostView.rootView?.width?.takeIf { it > 0 }?.toFloat()
         ?: hostView.resources.displayMetrics.widthPixels.toFloat()
     val screenH = hostView.rootView?.height?.takeIf { it > 0 }?.toFloat()
@@ -593,72 +679,395 @@ fun LiquidMetaballBridgeBackdrop(
         } else null
     }
 
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-        bridgeShader == null ||
-        pillBounds.isEmpty ||
+    if (pillBounds.isEmpty ||
         orbBounds.isEmpty ||
-        backdrop == null ||
         containerBounds == Rect.Zero
     ) {
         return
     }
+    val hasVisualBackdrop = debugCheckerboard || backdrop != null || blurredBackdrop != null
 
-    Canvas(
-        modifier = modifier
-            .onSizeChanged { localSize = it }
-            .graphicsLayer {
-                if (localSize.width > 2 && localSize.height > 2) {
-                    runCatching {
-                        val relPillLeft = pillBounds.left - containerBounds.left
-                        val relPillTop = pillBounds.top - containerBounds.top
-                        val relPillRight = pillBounds.right - containerBounds.left
-                        val relPillBottom = pillBounds.bottom - containerBounds.top
-                        val orbCx = orbBounds.center.x - containerBounds.left
-                        val orbCy = orbBounds.center.y - containerBounds.top
-                        val orbR = minOf(orbBounds.width, orbBounds.height) * 0.5f
+    val pillCornerPx = with(density) { cornerRadiusDp.dp.toPx() }
+    val bezelPx = with(density) { 48.dp.toPx() }
+    val maxShiftPx = with(density) { 40.dp.toPx() }
+    val blurPx = 0f
+    val fallbackBlurPx = with(density) { 3.dp.toPx() }
+    val rimPx = with(density) { 1.3.dp.toPx() }
+    val maxChromaPx = with(density) { 1.dp.toPx() } * glass.chromaticDispersion.coerceIn(0f, 1f)
+    val clampedTintAlpha = tintColor.alpha.coerceIn(0f, 0.05f).let {
+        if (it <= 0.005f) 0.04f else it
+    }
+    val cellSizePx = with(density) { 16.dp.toPx() }
 
-                        bridgeShader.setFloatUniform(
-                            "size",
-                            localSize.width.toFloat(),
-                            localSize.height.toFloat()
-                        )
-                        bridgeShader.setFloatUniform(
-                            "pillRect",
-                            relPillLeft,
-                            relPillTop,
-                            relPillRight,
-                            relPillBottom
-                        )
-                        bridgeShader.setFloatUniform(
-                            "orbCenterR",
-                            orbCx,
-                            orbCy,
-                            orbR,
-                            mergeAmountPx.coerceIn(0f, 36f)
-                        )
-                        bridgeShader.setFloatUniform(
-                            "refraction",
-                            glass.refractionStrength.coerceIn(0.2f, 1.35f)
-                        )
-                        bridgeShader.setFloatUniform(
-                            "chromatic",
-                            glass.chromaticDispersion.coerceIn(0f, 1.35f)
-                        )
-                        bridgeShader.setFloatUniform("isDark", if (isDark) 1f else 0f)
-                        renderEffect = RenderEffect
-                            .createRuntimeShaderEffect(bridgeShader, "composable")
-                            .asComposeRenderEffect()
+    val relPillLeft = pillBounds.left - containerBounds.left
+    val relPillTop = pillBounds.top - containerBounds.top
+    val relPillRight = pillBounds.right - containerBounds.left
+    val relPillBottom = pillBounds.bottom - containerBounds.top
+    val orbCx = orbBounds.center.x - containerBounds.left
+    val orbCy = orbBounds.center.y - containerBounds.top
+    val orbR = minOf(orbBounds.width, orbBounds.height) * 0.5f
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && bridgeShader != null) {
+        val safeMerge = mergeAmountPx.coerceAtLeast(0f)
+        val cachedBridgeEffect = remember(
+            bridgeShader,
+            localSize,
+            relPillLeft,
+            relPillTop,
+            relPillRight,
+            relPillBottom,
+            orbCx,
+            orbCy,
+            orbR,
+            safeMerge,
+            pillCornerPx,
+            bezelPx,
+            maxShiftPx,
+            blurPx,
+            rimPx,
+            maxChromaPx,
+            tintColor,
+            clampedTintAlpha,
+            glass.borderGlow,
+            hasVisualBackdrop
+        ) {
+            if (localSize.width > 2 && localSize.height > 2) {
+                runCatching {
+                    bridgeShader.setFloatUniform(
+                        "size",
+                        localSize.width.toFloat(),
+                        localSize.height.toFloat()
+                    )
+                    bridgeShader.setFloatUniform(
+                        "pillRect",
+                        relPillLeft,
+                        relPillTop,
+                        relPillRight,
+                        relPillBottom
+                    )
+                    bridgeShader.setFloatUniform(
+                        "orbCenterR",
+                        orbCx,
+                        orbCy,
+                        orbR,
+                        safeMerge
+                    )
+                    bridgeShader.setFloatUniform("orbRadii", orbR, orbR)
+                    bridgeShader.setFloatUniform("pillCornerRadius", pillCornerPx)
+                    bridgeShader.setFloatUniform("bezelPx", bezelPx)
+                    bridgeShader.setFloatUniform("maxShiftPx", maxShiftPx)
+                    bridgeShader.setFloatUniform("blurPx", blurPx)
+                    bridgeShader.setFloatUniform("rimPx", rimPx)
+                    bridgeShader.setFloatUniform("maxChromaPx", maxChromaPx)
+                    bridgeShader.setFloatUniform(
+                        "tintColor",
+                        tintColor.red,
+                        tintColor.green,
+                        tintColor.blue,
+                        clampedTintAlpha
+                    )
+                    bridgeShader.setFloatUniform("rimEnabled", if (glass.borderGlow) 1f else 0f)
+                    bridgeShader.setFloatUniform("hasBackdrop", if (hasVisualBackdrop) 1f else 0f)
+                    RenderEffect
+                        .createRuntimeShaderEffect(bridgeShader, "composable")
+                        .asComposeRenderEffect()
+                }.getOrNull()
+            } else null
+        }
+
+        Canvas(
+            modifier = modifier
+                .onSizeChanged { if (it != localSize) localSize = it }
+                .let { baseMod ->
+                    if (cachedBridgeEffect != null) {
+                        baseMod.graphicsLayer { renderEffect = cachedBridgeEffect }
+                    } else baseMod
+                }
+        ) {
+            if (debugCheckerboard) {
+                drawDebugCheckerboard(windowBounds = containerBounds, cellSizePx = cellSizePx)
+            } else if (backdrop != null) {
+                drawScreenAlignedWallpaper(
+                    backdrop = backdrop,
+                    windowBounds = containerBounds,
+                    screenWidthPx = screenW,
+                    screenHeightPx = screenH,
+                    parallaxOffsetPx = parallaxOffsetPx,
+                    backdropScaleFactor = backdropScaleFactor
+                )
+            }
+        }
+    } else {
+        // Android < 13 fallback: simple blur + <=5% tint clipped to capsule + circle
+        val fallbackBmp = blurredBackdrop ?: backdrop
+        val cachedBlurFallback = remember(fallbackBlurPx) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    RenderEffect
+                        .createBlurEffect(fallbackBlurPx, fallbackBlurPx, Shader.TileMode.CLAMP)
+                        .asComposeRenderEffect()
+                }.getOrNull()
+            } else null
+        }
+        val fallbackBlurMod = if (cachedBlurFallback != null) {
+            Modifier.graphicsLayer { renderEffect = cachedBlurFallback }
+        } else Modifier
+
+        Canvas(modifier = modifier.then(fallbackBlurMod)) {
+            val clipShapePath = Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        left = relPillLeft,
+                        top = relPillTop,
+                        right = relPillRight,
+                        bottom = relPillBottom,
+                        cornerRadius = CornerRadius(pillCornerPx, pillCornerPx)
+                    )
+                )
+                addOval(
+                    Rect(
+                        left = orbCx - orbR,
+                        top = orbCy - orbR,
+                        right = orbCx + orbR,
+                        bottom = orbCy + orbR
+                    )
+                )
+            }
+            clipPath(clipShapePath) {
+                if (debugCheckerboard) {
+                    drawDebugCheckerboard(windowBounds = containerBounds, cellSizePx = cellSizePx)
+                } else if (fallbackBmp != null) {
+                    drawScreenAlignedWallpaper(
+                        backdrop = fallbackBmp,
+                        windowBounds = containerBounds,
+                        screenWidthPx = screenW,
+                        screenHeightPx = screenH,
+                        parallaxOffsetPx = parallaxOffsetPx,
+                        backdropScaleFactor = backdropScaleFactor
+                    )
+                }
+                drawRect(color = tintColor.copy(alpha = clampedTintAlpha))
+            }
+        }
+    }
+}
+
+/**
+ * 120fps zero-recomposition live metaball optical glass dock layer.
+ * Uses lambdas read strictly inside graphicsLayer so dragging/bouncing the dock panel and search
+ * button stretches, moves, and coalesces smoothly without recomposing the Compose tree.
+ */
+@Composable
+fun LiveLiquidMetaballDockBackdrop(
+    pillWindowBounds: () -> Rect,
+    orbWindowCenter: () -> Offset,
+    orbRadiiPx: () -> Size,
+    mergeAmountPx: () -> Float,
+    glass: GlassDockSettings,
+    isDark: Boolean,
+    backdrop: ImageBitmap?,
+    blurredBackdrop: ImageBitmap? = null,
+    parallaxOffsetPx: Float = 0f,
+    cornerRadiusDp: Float = 30f,
+    tintColor: Color = if (isDark) Color(0xFF10131C).copy(alpha = 0.04f) else Color.White.copy(alpha = 0.04f),
+    debugCheckerboard: Boolean = false,
+    backdropScaleFactor: Float = 1f,
+    modifier: Modifier = Modifier
+) {
+    val hostView = LocalView.current
+    val density = LocalDensity.current
+    val screenW = hostView.rootView?.width?.takeIf { it > 0 }?.toFloat()
+        ?: hostView.resources.displayMetrics.widthPixels.toFloat()
+    val screenH = hostView.rootView?.height?.takeIf { it > 0 }?.toFloat()
+        ?: hostView.resources.displayMetrics.heightPixels.toFloat()
+
+    var canvasWindowBounds by remember { mutableStateOf(Rect.Zero) }
+    var localSize by remember { mutableStateOf(IntSize.Zero) }
+    val bridgeShader = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { RuntimeShader(LIQUID_METABALL_BRIDGE_AGSL) }.getOrNull()
+        } else null
+    }
+
+    val hasVisualBackdrop = debugCheckerboard || backdrop != null || blurredBackdrop != null
+    val pillCornerPx = with(density) { cornerRadiusDp.dp.toPx() }
+    val bezelPx = with(density) { 48.dp.toPx() }
+    val maxShiftPx = with(density) { 40.dp.toPx() }
+    val blurPx = 0f
+    val fallbackBlurPx = with(density) { 3.dp.toPx() }
+    val rimPx = with(density) { 1.3.dp.toPx() }
+    val maxChromaPx = with(density) { 1.dp.toPx() } * glass.chromaticDispersion.coerceIn(0f, 1f)
+    val clampedTintAlpha = tintColor.alpha.coerceIn(0f, 0.05f).let {
+        if (it <= 0.005f) 0.04f else it
+    }
+    val cellSizePx = with(density) { 16.dp.toPx() }
+
+    val bleedHPx = with(density) { 14.dp.roundToPx() }
+    val bleedTopPx = with(density) { 120.dp.roundToPx() }
+    val bleedBottomPx = with(density) { 16.dp.roundToPx() }
+
+    val bleedModifier = modifier.layout { measurable, constraints ->
+        val expanded = Constraints(
+            minWidth = (constraints.minWidth + bleedHPx * 2).coerceAtLeast(0),
+            maxWidth = if (constraints.hasBoundedWidth) constraints.maxWidth + bleedHPx * 2 else Constraints.Infinity,
+            minHeight = (constraints.minHeight + bleedTopPx + bleedBottomPx).coerceAtLeast(0),
+            maxHeight = if (constraints.hasBoundedHeight) constraints.maxHeight + bleedTopPx + bleedBottomPx else Constraints.Infinity
+        )
+        val placeable = measurable.measure(expanded)
+        val layoutW = (placeable.width - bleedHPx * 2).coerceAtLeast(0)
+        val layoutH = (placeable.height - bleedTopPx - bleedBottomPx).coerceAtLeast(0)
+        layout(layoutW, layoutH) {
+            placeable.place(-bleedHPx, -bleedTopPx)
+        }
+    }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && bridgeShader != null) {
+        Canvas(
+            modifier = bleedModifier
+                .onGloballyPositioned { coords ->
+                    val pos = coords.positionInWindow()
+                    val sz = coords.size
+                    val b = Rect(pos.x, pos.y, pos.x + sz.width, pos.y + sz.height)
+                    if (b != canvasWindowBounds) canvasWindowBounds = b
+                }
+                .onSizeChanged { if (it != localSize) localSize = it }
+                .graphicsLayer {
+                    val winB = canvasWindowBounds
+                    val pWin = pillWindowBounds()
+                    val oCtrWin = orbWindowCenter()
+                    val oRad = orbRadiiPx()
+                    val kPx = mergeAmountPx().coerceAtLeast(0f)
+                    if (localSize.width > 2 &&
+                        localSize.height > 2 &&
+                        winB != Rect.Zero &&
+                        !pWin.isEmpty &&
+                        oRad.width > 1f
+                    ) {
+                        runCatching {
+                            bridgeShader.setFloatUniform(
+                                "size",
+                                localSize.width.toFloat(),
+                                localSize.height.toFloat()
+                            )
+                            bridgeShader.setFloatUniform(
+                                "pillRect",
+                                pWin.left - winB.left,
+                                pWin.top - winB.top,
+                                pWin.right - winB.left,
+                                pWin.bottom - winB.top
+                            )
+                            bridgeShader.setFloatUniform(
+                                "orbCenterR",
+                                oCtrWin.x - winB.left,
+                                oCtrWin.y - winB.top,
+                                min(oRad.width, oRad.height),
+                                kPx
+                            )
+                            bridgeShader.setFloatUniform("orbRadii", oRad.width, oRad.height)
+                            bridgeShader.setFloatUniform("pillCornerRadius", pillCornerPx)
+                            bridgeShader.setFloatUniform("bezelPx", bezelPx)
+                            bridgeShader.setFloatUniform("maxShiftPx", maxShiftPx)
+                            bridgeShader.setFloatUniform("blurPx", blurPx)
+                            bridgeShader.setFloatUniform("rimPx", rimPx)
+                            bridgeShader.setFloatUniform("maxChromaPx", maxChromaPx)
+                            bridgeShader.setFloatUniform(
+                                "tintColor",
+                                tintColor.red,
+                                tintColor.green,
+                                tintColor.blue,
+                                clampedTintAlpha
+                            )
+                            bridgeShader.setFloatUniform("rimEnabled", if (glass.borderGlow) 1f else 0f)
+                            bridgeShader.setFloatUniform("hasBackdrop", if (hasVisualBackdrop) 1f else 0f)
+                            renderEffect = RenderEffect
+                                .createRuntimeShaderEffect(bridgeShader, "composable")
+                                .asComposeRenderEffect()
+                        }
                     }
                 }
+        ) {
+            if (canvasWindowBounds != Rect.Zero) {
+                if (debugCheckerboard) {
+                    drawDebugCheckerboard(windowBounds = canvasWindowBounds, cellSizePx = cellSizePx)
+                } else if (backdrop != null) {
+                    drawScreenAlignedWallpaper(
+                        backdrop = backdrop,
+                        windowBounds = canvasWindowBounds,
+                        screenWidthPx = screenW,
+                        screenHeightPx = screenH,
+                        parallaxOffsetPx = parallaxOffsetPx,
+                        backdropScaleFactor = backdropScaleFactor
+                    )
+                }
             }
-    ) {
-        drawScreenAlignedWallpaper(
-            backdrop = backdrop,
-            windowBounds = containerBounds,
-            screenWidthPx = screenW,
-            screenHeightPx = screenH,
-            parallaxOffsetPx = parallaxOffsetPx
-        )
+        }
+    } else {
+        val fallbackBmp = blurredBackdrop ?: backdrop
+        val cachedBlurFallback = remember(fallbackBlurPx) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    RenderEffect
+                        .createBlurEffect(fallbackBlurPx, fallbackBlurPx, Shader.TileMode.CLAMP)
+                        .asComposeRenderEffect()
+                }.getOrNull()
+            } else null
+        }
+        val fallbackBlurMod = if (cachedBlurFallback != null) {
+            Modifier.graphicsLayer { renderEffect = cachedBlurFallback }
+        } else Modifier
+
+        Canvas(
+            modifier = bleedModifier
+                .onGloballyPositioned { coords ->
+                    val pos = coords.positionInWindow()
+                    val sz = coords.size
+                    val b = Rect(pos.x, pos.y, pos.x + sz.width, pos.y + sz.height)
+                    if (b != canvasWindowBounds) canvasWindowBounds = b
+                }
+                .then(fallbackBlurMod)
+        ) {
+            val winB = canvasWindowBounds
+            val pWin = pillWindowBounds()
+            val oCtrWin = orbWindowCenter()
+            val oRad = orbRadiiPx()
+            if (winB == Rect.Zero || pWin.isEmpty || oRad.width <= 1f) return@Canvas
+            val clipShapePath = Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        left = pWin.left - winB.left,
+                        top = pWin.top - winB.top,
+                        right = pWin.right - winB.left,
+                        bottom = pWin.bottom - winB.top,
+                        cornerRadius = CornerRadius(pillCornerPx, pillCornerPx)
+                    )
+                )
+                val ox = oCtrWin.x - winB.left
+                val oy = oCtrWin.y - winB.top
+                addOval(
+                    Rect(
+                        left = ox - oRad.width,
+                        top = oy - oRad.height,
+                        right = ox + oRad.width,
+                        bottom = oy + oRad.height
+                    )
+                )
+            }
+            clipPath(clipShapePath) {
+                if (debugCheckerboard) {
+                    drawDebugCheckerboard(windowBounds = winB, cellSizePx = cellSizePx)
+                } else if (fallbackBmp != null) {
+                    drawScreenAlignedWallpaper(
+                        backdrop = fallbackBmp,
+                        windowBounds = winB,
+                        screenWidthPx = screenW,
+                        screenHeightPx = screenH,
+                        parallaxOffsetPx = parallaxOffsetPx,
+                        backdropScaleFactor = backdropScaleFactor
+                    )
+                }
+                drawRect(color = tintColor.copy(alpha = clampedTintAlpha))
+            }
+        }
     }
 }
 
@@ -703,7 +1112,8 @@ fun Modifier.liquidGlassRefraction(
 }
 
 /**
- * Draws the crystal 3D droplet rim with directional specular sheen & chromatic fringes.
+ * Draws a sculpted clear glass droplet capsule highlight with crisp top-left & bottom-right
+ * specular catchlights (zero fake rainbow/cyan/orange strokes).
  */
 @Composable
 fun LiquidGlassDropletOverlay(
@@ -723,12 +1133,23 @@ fun LiquidGlassDropletOverlay(
         val corner = minOf(lensSize.width, lensSize.height) / 2f
         val topLeft = Offset(left, top)
         val cr = CornerRadius(corner, corner)
+        val strength = activeAmount.coerceIn(0f, 1f)
 
+        // Subtle outer contrast hairline so droplet stays legible over bright backgrounds
+        drawRoundRect(
+            color = Color.Black.copy(alpha = (if (isDark) 0.16f else 0.08f) * strength),
+            topLeft = Offset(left - 0.6f, top + 0.8f),
+            size = Size(lensSize.width + 1.2f, lensSize.height + 1.2f),
+            cornerRadius = CornerRadius(corner + 0.6f, corner + 0.6f),
+            style = Stroke(width = 1.2f)
+        )
+
+        // Translucent neutral glass fill with gentle convex vertical sheen
         val bodyFill = Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = (if (isDark) 0.16f else 0.38f) * (0.45f + 0.55f * activeAmount)),
-                accentColor.copy(alpha = (if (isDark) 0.05f else 0.08f) * activeAmount),
-                Color.Black.copy(alpha = if (isDark) 0.12f else 0.04f)
+                Color.White.copy(alpha = (if (isDark) 0.28f else 0.48f) * (0.60f + 0.40f * strength)),
+                accentColor.copy(alpha = (if (isDark) 0.08f else 0.10f) * strength),
+                Color.White.copy(alpha = (if (isDark) 0.14f else 0.24f) * strength)
             ),
             startY = top,
             endY = top + lensSize.height
@@ -740,51 +1161,15 @@ fun LiquidGlassDropletOverlay(
             cornerRadius = cr
         )
 
-        if (activeAmount > 0.04f) {
-            val strength = (activeAmount * refractionStrength).coerceIn(0f, 1.2f)
-            // Subtle cyan & warm prism along upper/lower meniscus walls
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF38BDF8).copy(alpha = 0.50f * strength),
-                        Color.Transparent,
-                        Color.Transparent,
-                        Color(0xFF38BDF8).copy(alpha = 0.42f * strength)
-                    ),
-                    startY = top,
-                    endY = top + lensSize.height
-                ),
-                topLeft = Offset(left - 1.2f, top - 1.2f),
-                size = Size(lensSize.width + 2.4f, lensSize.height + 2.4f),
-                cornerRadius = CornerRadius(corner + 1.2f, corner + 1.2f),
-                style = Stroke(width = 2.0f * strength)
-            )
-
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFFF59E0B).copy(alpha = 0.44f * strength),
-                        Color.Transparent,
-                        Color.Transparent,
-                        Color(0xFFF97316).copy(alpha = 0.40f * strength)
-                    ),
-                    startY = top + 1.4f,
-                    endY = top + lensSize.height - 1.4f
-                ),
-                topLeft = Offset(left + 1.4f, top + 1.4f),
-                size = Size((lensSize.width - 2.8f).coerceAtLeast(2f), (lensSize.height - 2.8f).coerceAtLeast(2f)),
-                cornerRadius = CornerRadius((corner - 1.4f).coerceAtLeast(1f), (corner - 1.4f).coerceAtLeast(1f)),
-                style = Stroke(width = 1.8f * strength)
-            )
-
-            // Asymmetric Apple top-left Fresnel specular catchlight
+        // Crisp top-left and bottom-right Fresnel specular catchlight
+        if (strength > 0.04f) {
             drawRoundRect(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = (if (isDark) 0.78f else 0.94f) * activeAmount),
-                        Color.White.copy(alpha = 0.06f * activeAmount),
+                        Color.White.copy(alpha = (if (isDark) 0.72f else 0.92f) * strength),
+                        Color.White.copy(alpha = 0.08f * strength),
                         Color.Transparent,
-                        Color.White.copy(alpha = (if (isDark) 0.36f else 0.62f) * activeAmount)
+                        Color.White.copy(alpha = (if (isDark) 0.42f else 0.64f) * strength)
                     ),
                     start = Offset(left, top),
                     end = Offset(left + lensSize.width, top + lensSize.height)
@@ -792,7 +1177,7 @@ fun LiquidGlassDropletOverlay(
                 topLeft = topLeft,
                 size = lensSize,
                 cornerRadius = cr,
-                style = Stroke(width = (1.5f + 1.4f * activeAmount))
+                style = Stroke(width = 1.6f + 0.6f * (refractionStrength.coerceIn(0f, 1.2f) * strength))
             )
         }
     }
@@ -1045,7 +1430,7 @@ fun LiquidGlassSegmentedBar(
                             text = tab.label,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 10.5.sp
+                                fontSize = 10.sp
                             ),
                             color = activeTint,
                             maxLines = 1,

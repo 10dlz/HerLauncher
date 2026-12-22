@@ -111,6 +111,7 @@ fun WallpaperAndStyleScreen(
     onUpdateGlass: ((GlassDockSettings) -> GlassDockSettings) -> Unit,
     onSetGlassWidgets: (Boolean) -> Unit,
     onSetWallpaperParallax: (Float) -> Unit,
+    onSetDebugCheckerboard: (Boolean) -> Unit = {},
     onPickWallpaper: (Uri, Boolean) -> Unit,
     onClearCustomWallpaperBg: () -> Unit
 ) {
@@ -409,7 +410,7 @@ fun WallpaperAndStyleScreen(
                                                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                                                     Text("Режим «Два стекла»", style = MaterialTheme.typography.titleSmall)
                                                     Text(
-                                                        "Верхнее стекло над рабочим столом + док-капсула",
+                                                        "Верхняя кристальная шапка + док-капсула снизу",
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = scheme.onSurfaceVariant
                                                     )
@@ -466,6 +467,29 @@ fun WallpaperAndStyleScreen(
                                             Switch(
                                                 checked = settings.glassDock.borderGlow,
                                                 onCheckedChange = { glow -> onUpdateGlass { it.copy(borderGlow = glow) } }
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable { onSetDebugCheckerboard(!settings.debugCheckerboard) }
+                                                .padding(vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                                Text("Сетка для проверки линзы", style = MaterialTheme.typography.bodyLarge)
+                                                Text(
+                                                    "Отладочный фон в клетку вместо обоев",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = scheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Switch(
+                                                checked = settings.debugCheckerboard,
+                                                onCheckedChange = onSetDebugCheckerboard
                                             )
                                         }
                                     }
@@ -709,72 +733,80 @@ private fun LiveStylePreviewCard(
                 .padding(12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Upper Workspace Preview (supports «Два стекла» crystal panel)
-            val upperContent: @Composable () -> Unit = {
-                Column(
+            // Upper Header Preview (matches «Два стекла»: crystal header + open icons below)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val headerInner: @Composable () -> Unit = {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = dateText,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White
+                        )
+                        Text(
+                            text = "18° · Ясно",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+
+                if (glass.enabled && glass.twoGlassEnabled && medium != null) {
+                    CrystalGlassSurface(
+                        shape = RoundedCornerShape(18.dp),
+                        cornerRadiusDp = 18f,
+                        glass = glass,
+                        isDark = isDark,
+                        backdrop = wallpaperBackdrop,
+                        blurredBackdrop = blurredBackdrop,
+                        tintColor = if (isDark) Color(0xFF0E121B) else Color.White,
+                        elevationDp = 4.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { headerInner() }
+                } else {
+                    headerInner()
+                }
+
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = dateText,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White
+                    val sampleColors = listOf(
+                        scheme.primaryContainer,
+                        scheme.secondaryContainer,
+                        scheme.tertiaryContainer,
+                        scheme.primary
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        val sampleColors = listOf(
-                            scheme.primaryContainer,
-                            scheme.secondaryContainer,
-                            scheme.tertiaryContainer,
-                            scheme.primary
-                        )
-                        sampleColors.forEachIndexed { idx, col ->
+                    sampleColors.forEachIndexed { idx, col ->
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp * settings.iconScale.coerceIn(0.85f, 1.12f))
+                                .clip(iconShape)
+                                .background(
+                                    if (settings.iconThemeMode == IconThemeMode.ORIGINAL) col
+                                    else scheme.primaryContainer
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp * settings.iconScale.coerceIn(0.85f, 1.12f))
-                                    .clip(iconShape)
+                                    .size(13.dp)
+                                    .clip(CircleShape)
                                     .background(
-                                        if (settings.iconThemeMode == IconThemeMode.ORIGINAL) col
-                                        else scheme.primaryContainer
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(13.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (settings.iconThemeMode == IconThemeMode.ORIGINAL && idx == 3) scheme.onPrimary
-                                            else scheme.onPrimaryContainer.copy(alpha = 0.72f)
-                                        )
-                                )
-                            }
+                                        if (settings.iconThemeMode == IconThemeMode.ORIGINAL && idx == 3) scheme.onPrimary
+                                        else scheme.onPrimaryContainer.copy(alpha = 0.72f)
+                                    )
+                            )
                         }
                     }
                 }
-            }
-
-            if (glass.enabled && glass.twoGlassEnabled && medium != null) {
-                CrystalGlassSurface(
-                    shape = RoundedCornerShape(22.dp),
-                    cornerRadiusDp = 22f,
-                    glass = glass.copy(
-                        opacity = (glass.opacity * 0.55f).coerceIn(0.08f, 0.28f),
-                        tintStrength = (glass.tintStrength * 0.5f).coerceIn(0.04f, 0.18f)
-                    ),
-                    isDark = isDark,
-                    backdrop = wallpaperBackdrop,
-                    blurredBackdrop = blurredBackdrop,
-                    tintColor = if (isDark) Color(0xFF0E121B) else Color.White,
-                    elevationDp = 4.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) { upperContent() }
-            } else {
-                upperContent()
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

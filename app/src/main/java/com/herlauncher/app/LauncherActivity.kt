@@ -6,12 +6,11 @@ import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.AlarmClock
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.view.View
 import android.widget.Toast
 import androidx.core.content.ContextCompat
@@ -47,6 +46,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -69,9 +69,12 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.herlauncher.app.data.AiActionType
 import com.herlauncher.app.data.AiChatMessage
+import com.herlauncher.app.data.HerVoiceEngine
 import com.herlauncher.app.data.SystemWidgetProviderEntry
+import com.herlauncher.app.model.AiVoiceReplyMode
 import com.herlauncher.app.model.AppAnimationStyle
 import com.herlauncher.app.model.AppInfo
+import com.herlauncher.app.model.DoubleTapAction
 import com.herlauncher.app.model.DragSession
 import com.herlauncher.app.model.DragSource
 import com.herlauncher.app.model.DropTarget
@@ -205,6 +208,7 @@ private fun HerLauncherRoot(
     val effectiveSeedArgb by viewModel.effectiveSeedArgb.collectAsState()
     val wallpaperBackdrop by viewModel.wallpaperBackdropBitmap.collectAsState()
     val opticalBackdrop by viewModel.opticalBackdropBitmap.collectAsState()
+    val previewBackdrop by viewModel.previewBackdropBitmap.collectAsState()
     val blurredBackdrop by viewModel.blurredBackdropBitmap.collectAsState()
     val iconPacks by viewModel.iconPacks.collectAsState()
     val weather by viewModel.weather.collectAsState()
@@ -246,7 +250,12 @@ private fun HerLauncherRoot(
     var aiIsListening by remember { mutableStateOf(false) }
     var aiVoicePartial by remember { mutableStateOf("") }
     var aiVoiceRms by remember { mutableFloatStateOf(0f) }
-    var aiSpeakingMsgId by remember { mutableStateOf<String?>(null) }
+    var aiVoiceHint by remember { mutableStateOf<String?>(null) }
+    var aiVoiceSessionId by remember { mutableIntStateOf(0) }
+    var aiDispatchedVoiceSessionId by remember { mutableIntStateOf(-1) }
+    var aiVoiceCancelled by remember { mutableStateOf(false) }
+    var aiExitConfirmArmed by remember { mutableStateOf(false) }
+    var aiLastPromptFromVoice by remember { mutableStateOf(false) }
     var showHomeOptions by remember { mutableStateOf(false) }
     var showAddWidgetSheet by remember { mutableStateOf(false) }
     var currentHomePage by remember { mutableIntStateOf(0) }
@@ -271,6 +280,31 @@ private fun HerLauncherRoot(
     var contextTargetFolder by remember { mutableStateOf<Pair<HomeItem.FolderItem, Int?>?>(null) }
     var contextTargetWidget by remember { mutableStateOf<HomeItem?>(null) }
     var customizeTargetApp by remember { mutableStateOf<AppInfo?>(null) }
+    val wallpaperPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.refreshPaletteAndWallpaper(forceWallpaperReload = true)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val perm = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        if (ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED &&
+            settings.customWallpaperPath == null
+        ) {
+            val prefs = context.getSharedPreferences("her_runtime", android.content.Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("asked_wallpaper_perm", false)) {
+                prefs.edit().putBoolean("asked_wallpaper_perm", true).apply()
+                runCatching { wallpaperPermLauncher.launch(perm) }
+            }
+        }
+    }
+
     var pendingSystemWidget by remember { mutableStateOf<PendingSystemWidget?>(null) }
 
     val hiddenDrawerApps = remember(allApps, settings.hiddenAppKeys) {
@@ -688,51 +722,33 @@ private fun HerLauncherRoot(
         }
     }
 
-    var ttsReady by remember { mutableStateOf(false) }
-    val ttsEngine = remember(context) {
-        var ref: TextToSpeech? = null
-        ref = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val ruResult = ref?.setLanguage(Locale("ru", "RU"))
-                if (ruResult == TextToSpeech.LANG_MISSING_DATA || ruResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    runCatching { ref?.language = Locale.getDefault() }
-                }
-                ttsReady = true
-            }
+    val voiceEngine = remember(context) { HerVoiceEngine(context) }
+    val voiceState by voiceEngine.state.collectAsState()
+
+    DisposableEffect(voiceEngine) {
+        onDispose {
+            voiceEngine.shutdown()
         }
-        ref
     }
 
-    DisposableEffect(ttsEngine) {
-        ttsEngine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {}
-            override fun onDone(utteranceId: String?) {
-                aiSpeakingMsgId = null
-            }
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                aiSpeakingMsgId = null
-            }
-        })
-        onDispose {
-            runCatching { ttsEngine.stop() }
-            runCatching { ttsEngine.shutdown() }
+    LaunchedEffect(voiceState.errorText) {
+        val err = voiceState.errorText
+        if (!err.isNullOrBlank()) {
+            aiVoiceHint = err
+            delay(3000)
+            if (aiVoiceHint == err) aiVoiceHint = null
+            voiceEngine.clearError()
         }
     }
 
     fun speakAiText(msgId: String, text: String) {
-        if (!ttsReady || text.isBlank()) return
-        if (aiSpeakingMsgId == msgId) {
-            runCatching { ttsEngine.stop() }
-            aiSpeakingMsgId = null
-            return
-        }
-        aiSpeakingMsgId = msgId
-        runCatching {
-            ttsEngine.speak(text, TextToSpeech.QUEUE_FLUSH, null, msgId)
-        }.onFailure {
-            aiSpeakingMsgId = null
-        }
+        if (text.isBlank()) return
+        voiceEngine.speak(
+            messageId = msgId,
+            rawText = text,
+            style = settings.aiVoiceStyle,
+            speed = settings.aiVoiceSpeed
+        )
     }
 
     val speechRecognizer = remember(context) {
@@ -741,23 +757,110 @@ private fun HerLauncherRoot(
         } else null
     }
 
-    fun dispatchAiPrompt(promptText: String) {
+    fun handleAiActionReply(reply: com.herlauncher.app.data.AiParsedReply, matchedApp: AppInfo?) {
+        val shouldAutoSpeak = !reply.isError && reply.reply.isNotBlank() && when (settings.aiVoiceReplyMode) {
+            AiVoiceReplyMode.ALWAYS -> true
+            AiVoiceReplyMode.VOICE_ONLY -> aiLastPromptFromVoice
+            AiVoiceReplyMode.MANUAL -> false
+        }
+        if (shouldAutoSpeak) {
+            val lastId = viewModel.aiMessages.value.lastOrNull()?.id ?: UUID.randomUUID().toString()
+            speakAiText(msgId = lastId, text = reply.reply)
+        }
+        if (matchedApp != null) {
+            scope.launch {
+                delay(320)
+                aiExitConfirmArmed = false
+                showAiAssistant = false
+                launchAppSmooth(matchedApp, view, null)
+            }
+        } else if (reply.action == AiActionType.OPEN_SETTINGS) {
+            aiExitConfirmArmed = false
+            showAiAssistant = false
+            activeSettingsPage = SettingsPage.MAIN
+        } else if (reply.action == AiActionType.OPEN_STYLE) {
+            aiExitConfirmArmed = false
+            showAiAssistant = false
+            activeSettingsPage = SettingsPage.WALLPAPER_STYLE
+        } else if (reply.action == AiActionType.SET_TIMER) {
+            val intent = if (reply.timerSeconds > 0) {
+                Intent(AlarmClock.ACTION_SET_TIMER)
+                    .putExtra(AlarmClock.EXTRA_LENGTH, reply.timerSeconds)
+                    .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            } else {
+                Intent(AlarmClock.ACTION_SHOW_TIMERS)
+            }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }.onFailure {
+                runCatching {
+                    context.startActivity(
+                        Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }
+        } else if (reply.action == AiActionType.SET_ALARM) {
+            val intent = if (reply.alarmHour in 0..23 && reply.alarmMinute in 0..59) {
+                Intent(AlarmClock.ACTION_SET_ALARM)
+                    .putExtra(AlarmClock.EXTRA_HOUR, reply.alarmHour)
+                    .putExtra(AlarmClock.EXTRA_MINUTES, reply.alarmMinute)
+                    .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            } else {
+                Intent(AlarmClock.ACTION_SHOW_ALARMS)
+            }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }
+        } else if (reply.action == AiActionType.WEB_SEARCH && reply.searchQuery.isNotBlank()) {
+            val q = android.net.Uri.encode(reply.searchQuery)
+            val intent = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.google.com/search?q=$q"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }
+        }
+    }
+
+    fun dispatchAiPrompt(promptText: String, fromVoice: Boolean = false) {
         val clean = promptText.trim()
         if (clean.isEmpty()) return
-        viewModel.sendAiMessage(clean) { reply, matchedApp ->
-            if (settings.aiSpeakReplies && !reply.isError && reply.reply.isNotBlank()) {
-                val lastId = viewModel.aiMessages.value.lastOrNull()?.id ?: UUID.randomUUID().toString()
-                speakAiText(lastId, reply.reply)
-            }
-            if (matchedApp != null) {
-                scope.launch {
-                    delay(320)
-                    showAiAssistant = false
-                    launchAppSmooth(matchedApp, view, null)
-                }
-            } else if (reply.action == AiActionType.OPEN_SETTINGS) {
-                showAiAssistant = false
-                activeSettingsPage = SettingsPage.MAIN
+        aiLastPromptFromVoice = fromVoice
+        voiceEngine.stop()
+        aiVoiceHint = null
+        viewModel.sendAiMessage(clean, ::handleAiActionReply)
+    }
+
+    fun showVoiceHintBriefly(msg: String) {
+        aiVoiceHint = msg
+        scope.launch {
+            delay(3000)
+            if (aiVoiceHint == msg) aiVoiceHint = null
+        }
+    }
+
+    fun forceCloseAiOverlay() {
+        aiExitConfirmArmed = false
+        aiVoiceCancelled = true
+        aiIsListening = false
+        aiVoicePartial = ""
+        aiVoiceRms = 0f
+        aiVoiceHint = null
+        runCatching { speechRecognizer?.cancel() }
+        voiceEngine.stop()
+        viewModel.cancelAiRequest()
+        showAiAssistant = false
+    }
+
+    fun requestCloseAiOverlay() {
+        if (aiIsListening) {
+            aiVoiceCancelled = true
+            aiIsListening = false
+            aiVoicePartial = ""
+            aiVoiceRms = 0f
+            runCatching { speechRecognizer?.cancel() }
+            return
+        }
+        if (aiExitConfirmArmed) {
+            forceCloseAiOverlay()
+        } else {
+            aiExitConfirmArmed = true
+            scope.launch {
+                delay(2200)
+                aiExitConfirmArmed = false
             }
         }
     }
@@ -765,39 +868,82 @@ private fun HerLauncherRoot(
     DisposableEffect(speechRecognizer) {
         speechRecognizer?.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
-                aiIsListening = true
+                if (!aiVoiceCancelled) {
+                    aiIsListening = true
+                    aiVoiceHint = null
+                }
             }
-            override fun onBeginningOfSpeech() {}
+            override fun onBeginningOfSpeech() {
+                aiVoiceHint = null
+            }
             override fun onRmsChanged(rmsdB: Float) {
-                aiVoiceRms = ((rmsdB + 2f) / 10f).coerceIn(0f, 1f)
+                if (aiIsListening) {
+                    aiVoiceRms = ((rmsdB + 2f) / 10f).coerceIn(0f, 1f)
+                }
             }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {
                 aiVoiceRms = 0f
-            }
-            override fun onError(error: Int) {
-                aiIsListening = false
-                aiVoiceRms = 0f
-                val spoken = aiVoicePartial.trim()
-                aiVoicePartial = ""
-                if (spoken.isNotEmpty() && error != SpeechRecognizer.ERROR_CLIENT) {
-                    dispatchAiPrompt(spoken)
+                if (aiIsListening && !aiVoiceCancelled) {
+                    aiVoiceHint = "Распознаю..."
                 }
             }
-            override fun onResults(results: Bundle?) {
+            override fun onError(error: Int) {
+                val session = aiVoiceSessionId
+                val wasCancelled = aiVoiceCancelled
+                val spoken = aiVoicePartial.trim()
                 aiIsListening = false
                 aiVoiceRms = 0f
-                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val spoken = matches?.firstOrNull()?.trim().orEmpty().ifEmpty { aiVoicePartial.trim() }
                 aiVoicePartial = ""
+                if (wasCancelled || aiDispatchedVoiceSessionId == session) {
+                    aiVoiceHint = null
+                    return
+                }
+                if (spoken.isNotEmpty() && error != SpeechRecognizer.ERROR_CLIENT) {
+                    aiDispatchedVoiceSessionId = session
+                    aiVoiceHint = null
+                    dispatchAiPrompt(spoken, fromVoice = true)
+                    return
+                }
+                val errText = when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                        "Не расслышал — нажмите микрофон и скажите чуть громче"
+                    SpeechRecognizer.ERROR_AUDIO ->
+                        "Микрофон занят или недоступен"
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                        "Нет сети для распознавания речи"
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                        "Нужно разрешение на микрофон"
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                        "Микрофон перезапускается — нажмите ещё раз"
+                    else -> null
+                }
+                if (errText != null) showVoiceHintBriefly(errText) else aiVoiceHint = null
+            }
+            override fun onResults(results: Bundle?) {
+                val session = aiVoiceSessionId
+                val wasCancelled = aiVoiceCancelled
+                val partialFallback = aiVoicePartial.trim()
+                aiIsListening = false
+                aiVoiceRms = 0f
+                aiVoicePartial = ""
+                aiVoiceHint = null
+                if (wasCancelled || aiDispatchedVoiceSessionId == session) return
+                val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                val spoken = matches?.firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty().ifEmpty { partialFallback }
                 if (spoken.isNotEmpty()) {
-                    dispatchAiPrompt(spoken)
+                    aiDispatchedVoiceSessionId = session
+                    dispatchAiPrompt(spoken, fromVoice = true)
+                } else {
+                    showVoiceHintBriefly("Не расслышал — попробуйте ещё раз")
                 }
             }
             override fun onPartialResults(partialResults: Bundle?) {
-                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                if (aiVoiceCancelled || !aiIsListening) return
+                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull { !it.isNullOrBlank() }
                 if (!partial.isNullOrBlank()) {
-                    aiVoicePartial = partial
+                    aiVoicePartial = partial.trim()
                 }
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -810,23 +956,41 @@ private fun HerLauncherRoot(
     fun startSpeechListening() {
         val recognizer = speechRecognizer
         if (recognizer == null) {
-            Toast.makeText(context, "Голосовой ввод недоступен на устройстве — напишите текст", Toast.LENGTH_SHORT).show()
+            showVoiceHintBriefly("Голосовой ввод недоступен на устройстве — напишите текст")
             return
         }
-        runCatching { ttsEngine.stop() }
-        aiSpeakingMsgId = null
+        voiceEngine.stop()
+        runCatching { recognizer.cancel() }
+        aiVoiceSessionId++
+        aiVoiceCancelled = false
         aiVoicePartial = ""
+        aiVoiceRms = 0f
+        aiVoiceHint = null
         aiIsListening = true
         val listenIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L)
         }
         runCatching { recognizer.startListening(listenIntent) }.onFailure {
             aiIsListening = false
+            showVoiceHintBriefly("Не удалось запустить микрофон")
         }
+    }
+
+    fun cancelSpeechListening() {
+        aiVoiceCancelled = true
+        aiIsListening = false
+        aiVoicePartial = ""
+        aiVoiceRms = 0f
+        aiVoiceHint = null
+        runCatching { speechRecognizer?.cancel() }
     }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
@@ -836,18 +1000,26 @@ private fun HerLauncherRoot(
             startSpeechListening()
         } else {
             aiIsListening = false
-            Toast.makeText(context, "Разрешите микрофон или напишите запрос текстом", Toast.LENGTH_SHORT).show()
+            showVoiceHintBriefly("Разрешите микрофон или напишите запрос текстом")
         }
     }
 
     fun toggleSpeechListening() {
         if (aiIsListening) {
+            val session = aiVoiceSessionId
             val spokenSoFar = aiVoicePartial.trim()
-            runCatching { speechRecognizer?.stopListening() }
             aiIsListening = false
-            if (spokenSoFar.isNotEmpty()) {
-                aiVoicePartial = ""
-                dispatchAiPrompt(spokenSoFar)
+            aiVoiceRms = 0f
+            aiVoicePartial = ""
+            if (spokenSoFar.isNotEmpty() && aiDispatchedVoiceSessionId != session) {
+                aiDispatchedVoiceSessionId = session
+                aiVoiceCancelled = true
+                runCatching { speechRecognizer?.cancel() }
+                aiVoiceHint = null
+                dispatchAiPrompt(spokenSoFar, fromVoice = true)
+            } else {
+                aiVoiceHint = "Распознаю..."
+                runCatching { speechRecognizer?.stopListening() }
             }
         } else {
             val hasAudio = ContextCompat.checkSelfPermission(
@@ -862,14 +1034,16 @@ private fun HerLauncherRoot(
         }
     }
 
-    fun openAiOverlay(startListening: Boolean) {
+    fun openAiOverlay(startListening: Boolean, initialPrompt: String? = null) {
         if (!settings.aiEnabled) {
             activeSettingsPage = SettingsPage.AI_ASSISTANT
             return
         }
         showAiAssistant = true
         viewModel.refreshAiTrialStatus()
-        if (startListening) {
+        if (!initialPrompt.isNullOrBlank()) {
+            dispatchAiPrompt(initialPrompt, fromVoice = false)
+        } else if (startListening) {
             toggleSpeechListening()
         }
     }
@@ -939,14 +1113,7 @@ private fun HerLauncherRoot(
                 showHomeOptions -> showHomeOptions = false
                 dragSession != null -> dragSession = null
                 activeSettingsPage != null -> activeSettingsPage = null
-                showAiAssistant -> {
-                    aiIsListening = false
-                    runCatching { speechRecognizer?.cancel() }
-                    runCatching { ttsEngine.stop() }
-                    aiSpeakingMsgId = null
-                    viewModel.cancelAiRequest()
-                    showAiAssistant = false
-                }
+                showAiAssistant -> requestCloseAiOverlay()
                 isDrawerPartiallyActive -> scope.launch {
                     focusSearchOnOpen = false
                     drawerAnim.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))
@@ -960,9 +1127,9 @@ private fun HerLauncherRoot(
                 .onGloballyPositioned { rootWindowTopLeft = it.boundsInWindow().topLeft }
         ) {
             if (isHomeVisible) {
-                if (settings.useCustomWallpaperBackground && wallpaperBackdrop != null) {
+                if (!settings.debugCheckerboard && opticalBackdrop != null) {
                     Image(
-                        bitmap = wallpaperBackdrop!!,
+                        bitmap = opticalBackdrop!!,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -1078,15 +1245,36 @@ private fun HerLauncherRoot(
                     onSkipNext = { viewModel.mediaControllerManager.skipNext() },
                     onSkipPrev = { viewModel.mediaControllerManager.skipPrevious() },
                     onOpenPlayerApp = { viewModel.mediaControllerManager.openPlayerApp() },
+                    onRefreshWeather = {
+                        if (settings.weatherCity.isNotBlank()) {
+                            viewModel.refreshWeather(settings.weatherCity)
+                        } else {
+                            activeSettingsPage = SettingsPage.HOME_GESTURES
+                        }
+                    },
                     onLongPressEmptySpace = { showHomeOptions = true },
                     onDoubleTapEmptySpace = {
-                        if (!viewModel.lockScreen() && !HerLockAccessibilityService.isEnabled(context)) {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        when (settings.doubleTapAction) {
+                            DoubleTapAction.LOCK_SCREEN -> {
+                                if (!viewModel.lockScreen() && !HerLockAccessibilityService.isEnabled(context)) {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                }
+                            }
+                            DoubleTapAction.ASSISTANT -> openAiOverlay(startListening = false)
+                            DoubleTapAction.SEARCH -> scope.launch {
+                                focusSearchOnOpen = true
+                                drawerAnim.animateTo(
+                                    1f,
+                                    spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
                                 )
                             }
+                            DoubleTapAction.NOTIFICATIONS -> viewModel.expandNotificationShade()
+                            DoubleTapAction.NONE -> Unit
                         }
                     },
                     onOpenSearch = {
@@ -1205,6 +1393,13 @@ private fun HerLauncherRoot(
                         openAiOverlay(startListening = false)
                     }
                 },
+                onAskAiWithQuery = { query ->
+                    scope.launch {
+                        focusSearchOnOpen = false
+                        drawerAnim.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))
+                        openAiOverlay(startListening = false, initialPrompt = query)
+                    }
+                },
                 onCloseDrawer = {
                     scope.launch {
                         focusSearchOnOpen = false
@@ -1279,31 +1474,34 @@ private fun HerLauncherRoot(
                 isListening = aiIsListening,
                 voicePartialText = aiVoicePartial,
                 voiceRmsLevel = aiVoiceRms,
-                speakingMessageId = aiSpeakingMsgId,
+                voiceStatusHint = aiVoiceHint,
+                exitConfirmArmed = aiExitConfirmArmed,
+                voicePlayback = voiceState,
                 settings = settings,
                 isDark = isDark,
                 iconEngine = viewModel.iconEngine,
                 getDisplayLabel = viewModel::getDisplayLabel,
-                onDismiss = {
-                    aiIsListening = false
-                    runCatching { speechRecognizer?.cancel() }
-                    runCatching { ttsEngine.stop() }
-                    aiSpeakingMsgId = null
-                    viewModel.cancelAiRequest()
-                    showAiAssistant = false
-                },
-                onSendPrompt = ::dispatchAiPrompt,
+                onDismiss = ::requestCloseAiOverlay,
+                onSendPrompt = { text -> dispatchAiPrompt(text, fromVoice = false) },
+                onRegenerateLast = { viewModel.regenerateLastAiMessage(::handleAiActionReply) },
                 onStopGenerating = { viewModel.cancelAiRequest() },
                 onToggleListening = ::toggleSpeechListening,
+                onCancelListening = ::cancelSpeechListening,
                 onSpeakMessage = { msg -> speakAiText(msg.id, msg.text) },
                 onLaunchAppFromMessage = { app ->
+                    aiExitConfirmArmed = false
+                    voiceEngine.stop()
                     showAiAssistant = false
                     launchAppSmooth(app, view, null)
                 },
-                onClearChat = { viewModel.clearAiChat() },
+                onClearChat = {
+                    voiceEngine.stop()
+                    viewModel.clearAiChat()
+                },
                 onOpenAiSettings = {
-                    aiIsListening = false
-                    runCatching { speechRecognizer?.cancel() }
+                    aiExitConfirmArmed = false
+                    cancelSpeechListening()
+                    voiceEngine.stop()
                     showAiAssistant = false
                     activeSettingsPage = SettingsPage.AI_ASSISTANT
                 },
@@ -1332,7 +1530,7 @@ private fun HerLauncherRoot(
                         allApps = allApps,
                         iconPacks = iconPacks,
                         wallpaperSeeds = wallpaperSeeds,
-                        wallpaperBackdrop = opticalBackdrop,
+                        wallpaperBackdrop = previewBackdrop,
                         blurredBackdrop = blurredBackdrop,
                         getDisplayLabel = viewModel::getDisplayLabel,
                         onRequestDefaultHomeIntent = viewModel::openDefaultHomeSelector,
@@ -1374,13 +1572,15 @@ private fun HerLauncherRoot(
                         onSetEnterLaunchesFirstResult = viewModel::setEnterLaunchesFirstResult,
                         onSetHideKeyboardOnScroll = viewModel::setHideKeyboardOnScroll,
                         onSetSwipeDownAction = viewModel::setSwipeDownAction,
-                        onSetDoubleTapToLock = viewModel::setDoubleTapToLock,
+                        onSetDoubleTapAction = viewModel::setDoubleTapAction,
                         onSetShowNotificationDots = viewModel::setShowNotificationDots,
                         onSetAppAnimationStyle = viewModel::setAppAnimationStyle,
+                        onSetPageTransitionStyle = viewModel::setPageTransitionStyle,
                         onSetAnimationSpeed = viewModel::setAnimationSpeed,
                         onSetWallpaperZoomOnLaunch = viewModel::setWallpaperZoomOnLaunch,
                         onSetWallpaperParallax = viewModel::setWallpaperParallax,
                         onSetDimWallpaperInDark = viewModel::setDimWallpaperInDark,
+                        onSetDebugCheckerboard = viewModel::setDebugCheckerboard,
                         onSetHideStatusBar = viewModel::setHideStatusBar,
                         onSetGlassWidgets = viewModel::setGlassWidgets,
                         onUpdateGlass = viewModel::updateGlassDock,
@@ -1392,6 +1592,16 @@ private fun HerLauncherRoot(
                         onSetAiCatMoodAuto = viewModel::setAiCatMoodAuto,
                         onSetAiCatSoundEnabled = viewModel::setAiCatSoundEnabled,
                         onSetAiSpeakReplies = viewModel::setAiSpeakReplies,
+                        voicePlayback = voiceState,
+                        onSetAiVoiceStyle = viewModel::setAiVoiceStyle,
+                        onSetAiVoiceReplyMode = viewModel::setAiVoiceReplyMode,
+                        onSetAiVoiceSpeed = { spd ->
+                            viewModel.setAiVoiceSpeed(spd)
+                            voiceEngine.setSpeedLive(spd)
+                        },
+                        onPreviewAiVoice = { style ->
+                            voiceEngine.previewVoice(style, settings.aiVoiceSpeed)
+                        },
                         onRefreshAiTrialStatus = viewModel::refreshAiTrialStatus,
                         onOpenAiAssistantNow = { openAiOverlay(startListening = false) },
                         onPickWallpaper = viewModel::pickWallpaperFromUri,
@@ -1470,9 +1680,21 @@ private fun HerLauncherRoot(
         contextTargetFolder?.let { (folder, dockIdx) ->
             FolderActionSheet(
                 folder = folder,
+                isHomeFolder = dockIdx == null,
                 onDismiss = { contextTargetFolder = null },
                 onOpen = { activeFolderId = folder.id },
                 onRename = { newName -> viewModel.renameFolder(folder.id, newName) },
+                onToggleLarge = {
+                    viewModel.toggleFolderLarge(folder.id) { ok ->
+                        if (!ok) {
+                            Toast.makeText(
+                                context,
+                                "На этой странице нет свободного места 2×2",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                },
                 onRemove = {
                     if (dockIdx != null) viewModel.removeFromDockAt(dockIdx)
                     else viewModel.removeHomeItem(folder.id)

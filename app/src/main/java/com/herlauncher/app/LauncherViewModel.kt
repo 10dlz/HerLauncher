@@ -39,10 +39,13 @@ import com.herlauncher.app.data.WeatherRepository
 import com.herlauncher.app.data.WeatherState
 import com.herlauncher.app.icons.IconEngine
 import com.herlauncher.app.model.AiProvider
+import com.herlauncher.app.model.AiVoiceReplyMode
+import com.herlauncher.app.model.AiVoiceStyle
 import com.herlauncher.app.model.AppAnimationStyle
 import com.herlauncher.app.model.AppInfo
 import com.herlauncher.app.model.AppShortcutOption
 import com.herlauncher.app.model.BuiltInWidgetType
+import com.herlauncher.app.model.DoubleTapAction
 import com.herlauncher.app.model.FolderPreviewStyle
 import com.herlauncher.app.model.GlassDockSettings
 import com.herlauncher.app.model.GlassStyle
@@ -54,6 +57,7 @@ import com.herlauncher.app.model.IconThemeMode
 import com.herlauncher.app.model.LauncherLayout
 import com.herlauncher.app.model.LauncherSettings
 import com.herlauncher.app.model.MonetPresets
+import com.herlauncher.app.model.PageTransitionStyle
 import com.herlauncher.app.model.PaletteSource
 import com.herlauncher.app.model.PaletteStyle
 import com.herlauncher.app.model.StylePreset
@@ -144,6 +148,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private val _opticalBackdropBitmap = MutableStateFlow<ImageBitmap?>(null)
     val opticalBackdropBitmap: StateFlow<ImageBitmap?> = _opticalBackdropBitmap.asStateFlow()
+
+    private val _previewBackdropBitmap = MutableStateFlow<ImageBitmap?>(null)
+    val previewBackdropBitmap: StateFlow<ImageBitmap?> = _previewBackdropBitmap.asStateFlow()
 
     private val _blurredBackdropBitmap = MutableStateFlow<ImageBitmap?>(null)
     val blurredBackdropBitmap: StateFlow<ImageBitmap?> = _blurredBackdropBitmap.asStateFlow()
@@ -238,6 +245,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     ) {
         viewModelScope.launch {
             val systemExtracted = wallpaperHelper.getSystemWallpaperSeedColors()
+            val hasStaticSystem = wallpaperHelper.hasStaticSystemWallpaper()
             val needsReload = forceWallpaperReload ||
                 lastLoadedWallpaperPath != prefs.customWallpaperPath ||
                 cachedRawWallpaperBmp == null
@@ -247,7 +255,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 if (prefs.customWallpaperPath != null) {
                     customBmp = wallpaperHelper.loadSavedCustomWallpaper(prefs.customWallpaperPath)
                 }
-                if (customBmp == null) {
+                if (customBmp == null && hasStaticSystem) {
                     customBmp = wallpaperHelper.loadSystemWallpaperBitmapIfPermitted()
                 }
                 cachedRawWallpaperBmp = customBmp
@@ -263,30 +271,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 .take(6)
             _wallpaperSeeds.value = candidates
 
-            val silkFallback = if (rawBmp == null) {
-                wallpaperHelper.createAmbientSilkBackdrop(
-                    seeds = candidates,
-                    isDark = prefs.themeMode == ThemeMode.DARK
-                )
-            } else null
+            // Pixel-crop AGSL bending works whenever we have a static wallpaper bitmap (either custom
+            // photo picked in HerLauncher or readable Android static system wallpaper).
+            val useOwnedBackdrop = rawBmp != null &&
+                (prefs.useCustomWallpaperBackground || (hasStaticSystem && prefs.customWallpaperPath == null))
+            _opticalBackdropBitmap.value = if (useOwnedBackdrop) _wallpaperBackdropBitmap.value else null
 
-            val effectiveOpticalBmp = rawBmp ?: silkFallback
-            _opticalBackdropBitmap.value = if (rawBmp != null) {
-                _wallpaperBackdropBitmap.value
+            if (useOwnedBackdrop && rawBmp != null) {
+                if (lastBlurRadius != prefs.glassDock.blurRadiusDp || _blurredBackdropBitmap.value == null) {
+                    lastBlurRadius = prefs.glassDock.blurRadiusDp
+                    _blurredBackdropBitmap.value = wallpaperHelper
+                        .createPreBlurredBackdrop(rawBmp, prefs.glassDock.blurRadiusDp)
+                        .asImageBitmap()
+                }
             } else {
-                silkFallback?.asImageBitmap()
-            }
-
-            if (effectiveOpticalBmp != null &&
-                (lastBlurRadius != prefs.glassDock.blurRadiusDp || _blurredBackdropBitmap.value == null || rawBmp == null)
-            ) {
-                lastBlurRadius = prefs.glassDock.blurRadiusDp
-                _blurredBackdropBitmap.value = wallpaperHelper
-                    .createPreBlurredBackdrop(effectiveOpticalBmp, prefs.glassDock.blurRadiusDp)
-                    .asImageBitmap()
-            } else if (effectiveOpticalBmp == null) {
                 _blurredBackdropBitmap.value = null
             }
+
+            // Settings Live Preview always has a rich backdrop (real wallpaper if permitted, else Monet silk)
+            _previewBackdropBitmap.value = _wallpaperBackdropBitmap.value
+                ?: wallpaperHelper.createAmbientSilkBackdrop(
+                    seeds = candidates,
+                    isDark = prefs.themeMode == ThemeMode.DARK
+                ).asImageBitmap()
 
             _effectiveSeedArgb.value = when (prefs.paletteSource) {
                 PaletteSource.WALLPAPER_SYSTEM -> systemExtracted.primarySeed
@@ -541,10 +548,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val clampedRow = newRow.coerceIn(0, (prefs.gridRows - moving.spanY).coerceAtLeast(0))
             val clampedCol = newCol.coerceIn(0, (prefs.gridColumns - moving.spanX).coerceAtLeast(0))
 
-            // Check if dropping a 1x1 app onto another 1x1 app or folder -> merge into folder!
+            // Check if dropping a 1x1 app onto another 1x1 app or folder (any cell of 2x2 large folder) -> merge!
             if (moving is HomeItem.AppShortcut) {
                 val target = current.items.firstOrNull {
-                    it.id != itemId && it.page == newPage && it.row == clampedRow && it.col == clampedCol
+                    it.id != itemId && it.page == newPage &&
+                        clampedRow in it.row until (it.row + it.spanY) &&
+                        clampedCol in it.col until (it.col + it.spanX)
                 }
                 if (target is HomeItem.AppShortcut) {
                     val folder = HomeItem.FolderItem(
@@ -572,11 +581,58 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
             }
 
+            if (moving.spanX > 1 || moving.spanY > 1) {
+                val overlapsOther = current.items.any { other ->
+                    other.id != itemId && other.page == newPage &&
+                        clampedRow < other.row + other.spanY &&
+                        clampedRow + moving.spanY > other.row &&
+                        clampedCol < other.col + other.spanX &&
+                        clampedCol + moving.spanX > other.col
+                }
+                val (destRow, destCol) = if (!overlapsOther) {
+                    clampedRow to clampedCol
+                } else {
+                    val layoutWithoutMoving = current.copy(items = current.items.filterNot { it.id == itemId })
+                    findFreeRectOnPage(
+                        layoutWithoutMoving,
+                        newPage,
+                        prefs.gridColumns,
+                        prefs.gridRows,
+                        moving.spanX,
+                        moving.spanY
+                    ) ?: return@launch
+                }
+                val updatedItems = current.items.map { item ->
+                    if (item.id == itemId) relocateItem(item, newPage, destRow, destCol) else item
+                }
+                val updated = current.copy(
+                    pageCount = maxOf(current.pageCount, newPage + 1),
+                    items = updatedItems
+                )
+                _layout.value = updated
+                layoutStore.saveLayout(updated)
+                return@launch
+            }
+
             // If target cell is occupied by a single item, swap positions cleanly
             val occupant = current.items.firstOrNull {
                 it.id != itemId && it.page == newPage &&
                     clampedRow in it.row until (it.row + it.spanY) &&
                     clampedCol in it.col until (it.col + it.spanX)
+            }
+            if (occupant != null && (occupant.spanX > 1 || occupant.spanY > 1)) {
+                val free = findFreeRectOnPage(current, newPage, prefs.gridColumns, prefs.gridRows, 1, 1)
+                    ?: return@launch
+                val updatedItems = current.items.map { item ->
+                    if (item.id == itemId) relocateItem(item, newPage, free.first, free.second) else item
+                }
+                val updated = current.copy(
+                    pageCount = maxOf(current.pageCount, newPage + 1),
+                    items = updatedItems
+                )
+                _layout.value = updated
+                layoutStore.saveLayout(updated)
+                return@launch
             }
 
             val updatedItems = current.items.map { item ->
@@ -626,6 +682,62 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             )
             _layout.value = updated
             layoutStore.saveLayout(updated)
+        }
+    }
+
+    fun toggleFolderLarge(folderId: String, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val current = _layout.value
+            val prefs = settings.value
+            val target = current.items.firstOrNull { it.id == folderId } as? HomeItem.FolderItem
+            if (target == null) {
+                onResult(false)
+                return@launch
+            }
+            if (target.isLarge) {
+                val updated = current.copy(
+                    items = current.items.map {
+                        if (it is HomeItem.FolderItem && it.id == folderId) it.copy(isLarge = false) else it
+                    }
+                )
+                _layout.value = updated
+                layoutStore.saveLayout(updated)
+                onResult(true)
+                return@launch
+            }
+            if (prefs.gridColumns < 2 || prefs.gridRows < 2) {
+                onResult(false)
+                return@launch
+            }
+            val tryRow = target.row.coerceIn(0, prefs.gridRows - 2)
+            val tryCol = target.col.coerceIn(0, prefs.gridColumns - 2)
+            val othersOnPage = current.items.filter { it.page == target.page && it.id != folderId }
+            val fitsInPlace = othersOnPage.none { other ->
+                tryRow < other.row + other.spanY &&
+                    tryRow + 2 > other.row &&
+                    tryCol < other.col + other.spanX &&
+                    tryCol + 2 > other.col
+            }
+            val (destRow, destCol) = if (fitsInPlace) {
+                tryRow to tryCol
+            } else {
+                val temp = current.copy(items = current.items.filterNot { it.id == folderId })
+                findFreeRectOnPage(temp, target.page, prefs.gridColumns, prefs.gridRows, 2, 2)
+                    ?: run {
+                        onResult(false)
+                        return@launch
+                    }
+            }
+            val updated = current.copy(
+                items = current.items.map {
+                    if (it is HomeItem.FolderItem && it.id == folderId) {
+                        it.copy(row = destRow, col = destCol, isLarge = true)
+                    } else it
+                }
+            )
+            _layout.value = updated
+            layoutStore.saveLayout(updated)
+            onResult(true)
         }
     }
 
@@ -1090,7 +1202,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 val dest = targetSlot.coerceIn(0, dock.size)
                 dock.add(dest, moved)
             } else {
-                dockFolders[dockKey] = folder
+                dockFolders[dockKey] = folder.copy(isLarge = false)
                 dock.remove(dockKey)
                 val dest = targetSlot.coerceIn(0, dock.size)
                 if (dock.size >= 5) {
@@ -1254,6 +1366,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                             changed = true
                             item.copy(spanX = safeSpanX, spanY = safeSpanY)
                         }
+                        item is HomeItem.FolderItem && item.isLarge && (cols < 2 || rows < 2) -> {
+                            changed = true
+                            item.copy(isLarge = false)
+                        }
                         item is HomeItem.SystemWidget && (safeSpanX != item.spanX || safeSpanY != item.spanY) -> {
                             changed = true
                             item.copy(spanX = safeSpanX, spanY = safeSpanY)
@@ -1275,7 +1391,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     adjusted += when (item) {
                         is HomeItem.AppShortcut -> item.copy(page = targetPage, row = r, col = c)
                         is HomeItem.PinnedShortcut -> item.copy(page = targetPage, row = r, col = c)
-                        is HomeItem.FolderItem -> item.copy(page = targetPage, row = r, col = c)
+                        is HomeItem.FolderItem -> item.copy(
+                            page = targetPage,
+                            row = r,
+                            col = c,
+                            isLarge = item.isLarge && cols >= 2 && rows >= 2
+                        )
                         is HomeItem.BuiltInWidget -> item.copy(page = targetPage, row = r, col = c, spanX = safeSpanX, spanY = safeSpanY)
                         is HomeItem.SystemWidget -> item.copy(page = targetPage, row = r, col = c, spanX = safeSpanX, spanY = safeSpanY)
                     }
@@ -1301,14 +1422,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setShowSearchInDock(show: Boolean) = updatePrefs { it.copy(showSearchInDock = show) }
     fun setShowSuggestedApps(show: Boolean) = updatePrefs { it.copy(showSuggestedAppsInDrawer = show) }
     fun setSwipeDownAction(action: SwipeDownAction) = updatePrefs { it.copy(swipeDownAction = action) }
-    fun setDoubleTapToLock(enabled: Boolean) = updatePrefs { it.copy(doubleTapToLock = enabled) }
+    fun setDoubleTapAction(action: DoubleTapAction) = updatePrefs { it.copy(doubleTapAction = action) }
     fun setShowNotificationDots(show: Boolean) = updatePrefs { it.copy(showNotificationDots = show) }
     fun setFolderPreviewStyle(style: FolderPreviewStyle) = updatePrefs { it.copy(folderPreviewStyle = style) }
     fun setAppAnimationStyle(style: AppAnimationStyle) = updatePrefs { it.copy(appAnimationStyle = style) }
+    fun setPageTransitionStyle(style: PageTransitionStyle) = updatePrefs { it.copy(pageTransitionStyle = style) }
     fun setAnimationSpeed(speed: Float) = updatePrefs { it.copy(animationSpeed = speed.coerceIn(0.5f, 1.6f)) }
     fun setWallpaperZoomOnLaunch(enabled: Boolean) = updatePrefs { it.copy(wallpaperZoomOnLaunch = enabled) }
     fun setWallpaperParallax(value: Float) = updatePrefs { it.copy(wallpaperParallax = value.coerceIn(0f, 1f)) }
     fun setDimWallpaperInDark(enabled: Boolean) = updatePrefs { it.copy(dimWallpaperInDark = enabled) }
+    fun setDebugCheckerboard(enabled: Boolean) = updatePrefs { it.copy(debugCheckerboard = enabled) }
     fun setHideStatusBar(hide: Boolean) = updatePrefs { it.copy(hideStatusBar = hide) }
     fun setGlassWidgets(enabled: Boolean) = updatePrefs { it.copy(glassWidgets = enabled) }
     fun setDrawerColumns(cols: Int) = updatePrefs { it.copy(drawerColumns = cols.coerceIn(4, 5)) }
@@ -1345,7 +1468,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun setAiBaseUrl(baseUrl: String) = updatePrefs { it.copy(aiBaseUrl = baseUrl.trim()) }
     fun setAiCatMoodAuto(enabled: Boolean) = updatePrefs { it.copy(aiCatMoodAuto = enabled) }
     fun setAiCatSoundEnabled(enabled: Boolean) = updatePrefs { it.copy(aiCatSoundEnabled = enabled) }
-    fun setAiSpeakReplies(enabled: Boolean) = updatePrefs { it.copy(aiSpeakReplies = enabled) }
+    fun setAiSpeakReplies(enabled: Boolean) = updatePrefs {
+        it.copy(
+            aiSpeakReplies = enabled,
+            aiVoiceReplyMode = if (enabled) AiVoiceReplyMode.ALWAYS else AiVoiceReplyMode.VOICE_ONLY
+        )
+    }
+    fun setAiVoiceStyle(style: AiVoiceStyle) = updatePrefs { it.copy(aiVoiceStyle = style) }
+    fun setAiVoiceReplyMode(mode: AiVoiceReplyMode) = updatePrefs {
+        it.copy(aiVoiceReplyMode = mode, aiSpeakReplies = mode == AiVoiceReplyMode.ALWAYS)
+    }
+    fun setAiVoiceSpeed(speed: Float) = updatePrefs { it.copy(aiVoiceSpeed = speed.coerceIn(0.85f, 1.4f)) }
 
     fun refreshAiTrialStatus() {
         viewModelScope.launch {
@@ -1369,7 +1502,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         val history = _aiMessages.value
             .filter { !it.isError }
-            .takeLast(8)
+            .takeLast(14)
             .map { AiHistoryTurn(isUser = it.isUser, text = it.text) }
 
         val userMsg = AiChatMessage(isUser = true, text = clean)
@@ -1430,6 +1563,29 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                         "Панель громкости"
                     }
                     AiActionType.OPEN_SETTINGS -> "Настройки HerLauncher"
+                    AiActionType.OPEN_STYLE -> "Обои и стиль"
+                    AiActionType.SET_THEME_DARK -> {
+                        setThemeMode(ThemeMode.DARK)
+                        "Включена тёмная тема"
+                    }
+                    AiActionType.SET_THEME_LIGHT -> {
+                        setThemeMode(ThemeMode.LIGHT)
+                        "Включена светлая тема"
+                    }
+                    AiActionType.SET_TIMER -> {
+                        if (reply.timerSeconds > 0) "Таймер: ${reply.timerSeconds} сек" else "Открыт таймер"
+                    }
+                    AiActionType.SET_ALARM -> {
+                        if (reply.alarmHour in 0..23 && reply.alarmMinute in 0..59) {
+                            String.format(java.util.Locale.US, "Будильник: %02d:%02d", reply.alarmHour, reply.alarmMinute)
+                        } else {
+                            "Будильники"
+                        }
+                    }
+                    AiActionType.WEB_SEARCH -> {
+                        val q = reply.searchQuery.ifBlank { clean }
+                        "Поиск: ${q.take(36)}"
+                    }
                     else -> null
                 }
 
@@ -1441,7 +1597,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     launchedApp = matchedApp,
                     executedActionLabel = actionBadge,
                     usedModelLabel = reply.usedModel,
-                    isError = reply.isError
+                    isError = reply.isError,
+                    copyText = reply.copyText,
+                    suggestions = reply.suggestions,
+                    promptText = clean,
+                    webSearchQuery = if (reply.action == AiActionType.WEB_SEARCH) reply.searchQuery.ifBlank { clean } else null
                 )
                 _aiMessages.value = _aiMessages.value + assistantMsg
                 onActionExecuted(reply, matchedApp)
@@ -1449,6 +1609,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 _aiIsThinking.value = false
             }
         }
+    }
+
+    fun regenerateLastAiMessage(
+        onActionExecuted: (AiParsedReply, AppInfo?) -> Unit
+    ) {
+        if (_aiIsThinking.value) return
+        val current = _aiMessages.value
+        val lastUserIdx = current.indexOfLast { it.isUser }
+        if (lastUserIdx < 0) return
+        val lastPrompt = current[lastUserIdx].text
+        _aiMessages.value = current.take(lastUserIdx)
+        sendAiMessage(lastPrompt, onActionExecuted)
     }
 
     fun cancelAiRequest() {
@@ -1608,10 +1780,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val result = wallpaperHelper.importCustomWallpaperFromUri(uri, applyAsSystemWallpaper) ?: return@launch
             val (path, bmp) = result
             val extracted = wallpaperHelper.extractSeedsFromBitmap(bmp)
+            cachedRawWallpaperBmp = bmp
+            lastLoadedWallpaperPath = path
+            val imgBmp = bmp.asImageBitmap()
+            _wallpaperBackdropBitmap.value = imgBmp
+            _opticalBackdropBitmap.value = imgBmp
+            _previewBackdropBitmap.value = imgBmp
+            lastBlurRadius = -1f
             layoutStore.updateSettings { prefs ->
                 prefs.copy(
                     customWallpaperPath = path,
-                    useCustomWallpaperBackground = !applyAsSystemWallpaper,
+                    useCustomWallpaperBackground = true,
+                    debugCheckerboard = false,
                     paletteSource = PaletteSource.WALLPAPER_IMAGE,
                     seedColorArgb = extracted.primarySeed
                 )
@@ -1620,7 +1800,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearCustomWallpaperBackground() {
-        updatePrefs { it.copy(useCustomWallpaperBackground = false) }
+        cachedRawWallpaperBmp = null
+        lastLoadedWallpaperPath = null
+        lastBlurRadius = -1f
+        _wallpaperBackdropBitmap.value = null
+        _opticalBackdropBitmap.value = null
+        _blurredBackdropBitmap.value = null
+        updatePrefs { it.copy(customWallpaperPath = null, useCustomWallpaperBackground = false) }
     }
 
     fun expandNotificationShade() {

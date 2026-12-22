@@ -52,6 +52,7 @@ import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Shop
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.SwapHoriz
@@ -134,6 +135,7 @@ fun DrawerOverlay(
     onDragCancelApp: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAiAssistant: () -> Unit = {},
+    onAskAiWithQuery: (String) -> Unit = {},
     onCloseDrawer: () -> Unit,
     onDragDrawerDelta: (Float) -> Unit,
     onDragDrawerEnd: (Float) -> Unit,
@@ -189,7 +191,7 @@ fun DrawerOverlay(
             add(DrawerFilterKind.ALL to LiquidGlassTab("all", "Все", Icons.Outlined.Apps))
             if (settings.showDrawerCategories) {
                 if (socialApps.isNotEmpty()) {
-                    add(DrawerFilterKind.SOCIAL to LiquidGlassTab("social", "Общение", Icons.Outlined.Forum))
+                    add(DrawerFilterKind.SOCIAL to LiquidGlassTab("social", "Связь", Icons.Outlined.Forum))
                 }
                 if (mediaApps.isNotEmpty()) {
                     add(DrawerFilterKind.MEDIA to LiquidGlassTab("media", "Медиа", Icons.Outlined.PlayCircleOutline))
@@ -378,10 +380,11 @@ fun DrawerOverlay(
     val topCorner = if (isFullyOpen) 0.dp else 28.dp
     val drawerMedium = blurredBackdrop ?: wallpaperBackdrop
     val bgColor = if (drawerMedium != null) {
-        if (isDark) Color(0xFF0C0F18).copy(alpha = 0.74f)
+        if (isDark) Color(0xFF0C0F18).copy(alpha = 0.72f)
         else scheme.surfaceContainerLowest.copy(alpha = 0.80f)
     } else {
-        if (isFullyOpen) scheme.surfaceContainerLowest else scheme.surfaceContainerLowest.copy(alpha = 0.96f)
+        if (isDark) Color(0xFF0D1018).copy(alpha = 0.84f)
+        else scheme.surfaceContainerLowest.copy(alpha = 0.90f)
     }
 
     Box(
@@ -527,7 +530,7 @@ fun DrawerOverlay(
                                 ) {
                                     Image(
                                         painter = painterResource(id = R.drawable.cat_hermax_main),
-                                        contentDescription = "Котик HerMax ИИ",
+                                        contentDescription = "HerAi",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.size(25.dp)
                                     )
@@ -549,7 +552,7 @@ fun DrawerOverlay(
                     }
                 }
 
-                if (settings.glassDock.enabled && drawerMedium != null) {
+                if (settings.glassDock.enabled) {
                     CrystalGlassSurface(
                         shape = CircleShape,
                         cornerRadiusDp = 26f,
@@ -561,7 +564,7 @@ fun DrawerOverlay(
                         elevationDp = 8.dp,
                         modifier = Modifier
                             .weight(1f)
-                            .height(52.dp)
+                            .height(50.dp)
                     ) { searchInner() }
 
                     CrystalGlassSurface(
@@ -839,38 +842,130 @@ fun DrawerOverlay(
 
                         if (searchQuery.isNotBlank() && !secretHiddenTriggered) {
                             item(key = "web_search", span = { GridItemSpan(maxLineSpan) }) {
-                                Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = scheme.secondaryContainer,
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 4.dp)
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .clickable {
-                                            runCatching {
-                                                val url = "https://www.google.com/search?q=${Uri.encode(searchQuery)}"
-                                                context.startActivity(
-                                                    Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        .padding(top = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (settings.aiEnabled && searchQuery.trim().length >= 2) {
+                                        Surface(
+                                            shape = RoundedCornerShape(20.dp),
+                                            color = scheme.primaryContainer,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .clickable {
+                                                    val q = searchQuery.trim()
+                                                    focusManager.clearFocus()
+                                                    keyboardController?.hide()
+                                                    onAskAiWithQuery(q)
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                Image(
+                                                    painter = painterResource(id = R.drawable.cat_hermax_main),
+                                                    contentDescription = "HerAi",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .size(28.dp)
+                                                        .clip(CircleShape)
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Спросить HerAi: «${searchQuery.trim()}»",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        color = scheme.onPrimaryContainer,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "Котик HerMax ответит или откроет действие",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = scheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(20.dp),
+                                            color = scheme.secondaryContainer,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .clickable {
+                                                    runCatching {
+                                                        val url = "https://www.google.com/search?q=${Uri.encode(searchQuery)}"
+                                                        context.startActivity(
+                                                            Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        )
+                                                    }
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Public,
+                                                    contentDescription = null,
+                                                    tint = scheme.onSecondaryContainer,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "Google: «${searchQuery.trim()}»",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = scheme.onSecondaryContainer,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                         }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Public,
-                                            contentDescription = null,
-                                            tint = scheme.onSecondaryContainer
-                                        )
-                                        Text(
-                                            text = "Искать «$searchQuery»",
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            color = scheme.onSecondaryContainer
-                                        )
+
+                                        Surface(
+                                            shape = RoundedCornerShape(20.dp),
+                                            color = scheme.surfaceContainerHigh,
+                                            modifier = Modifier
+                                                .weight(0.78f)
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .clickable {
+                                                    UniversalSearchProvider.openPlayStoreSearch(context, searchQuery)
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Shop,
+                                                    contentDescription = null,
+                                                    tint = scheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "Play Маркет",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = scheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

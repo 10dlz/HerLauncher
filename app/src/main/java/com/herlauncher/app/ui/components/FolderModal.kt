@@ -58,9 +58,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -86,23 +89,27 @@ fun FolderIconTile(
     isHiddenForDrag: Boolean = false,
     isDropTarget: Boolean = false,
     hasNotificationDot: Boolean = false,
+    notificationBadges: Map<String, AppNotificationBadge> = emptyMap(),
     onOpen: () -> Unit,
+    onLaunchDirectApp: ((AppInfo, View, Rect?) -> Unit)? = null,
     onDragStart: (Offset) -> Unit,
     onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
     onDragCancel: () -> Unit,
     modifier: Modifier = Modifier,
     wallpaperBackdrop: ImageBitmap? = null,
-    blurredBackdrop: ImageBitmap? = null
+    blurredBackdrop: ImageBitmap? = null,
+    parallaxOffsetPx: Float = 0f
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
+    val hostView = LocalView.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = when {
-            isDropTarget -> 1.18f
-            pressed -> 0.88f
+            isDropTarget -> 1.08f
+            pressed -> 0.94f
             else -> 1f
         },
         animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium),
@@ -111,9 +118,231 @@ fun FolderIconTile(
     val iconShape = remember(settings.iconShape) { IconShapeHelper.toComposeShape(settings.iconShape) }
     val scaledSize = tileSize * settings.iconScale
     val previewApps = remember(folder.appKeys, appMap) {
-        folder.appKeys.mapNotNull { appMap[it] }.take(4)
+        folder.appKeys.mapNotNull { appMap[it] }.take(if (folder.isLarge) 7 else 4)
     }
     val tileWindowTopLeft = remember { arrayOf(Offset.Zero) }
+
+    if (folder.isLarge) {
+        val largeShape = RoundedCornerShape(28.dp)
+        val useLargeCrystal = settings.glassDock.enabled && settings.glassWidgets &&
+            (wallpaperBackdrop != null || blurredBackdrop != null) && !isDropTarget
+
+        val largeInner: @Composable () -> Unit = {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                @Composable
+                fun LargeSlotTile(app: AppInfo?, modifier: Modifier = Modifier) {
+                    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+                        if (app == null) return@Box
+                        val slotBounds = remember { arrayOf<androidx.compose.ui.geometry.Rect?>(null) }
+                        val slotBadge = notificationBadges.containsKey(app.packageName) && settings.showNotificationDots
+                        val iconDp = 46.dp * settings.iconScale.coerceIn(0.82f, 1.08f)
+                        Box(
+                            modifier = Modifier
+                                .size(iconDp)
+                                .onGloballyPositioned { slotBounds[0] = it.boundsInWindow() }
+                                .clip(iconShape)
+                                .clickable {
+                                    val r = slotBounds[0]?.let {
+                                        Rect(it.left.toInt(), it.top.toInt(), it.right.toInt(), it.bottom.toInt())
+                                    }
+                                    if (onLaunchDirectApp != null) {
+                                        onLaunchDirectApp(app, hostView, r)
+                                    } else {
+                                        onOpen()
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            MiniFolderAppIcon(
+                                app = app,
+                                iconEngine = iconEngine,
+                                settings = settings,
+                                isDark = isDark,
+                                size = iconDp
+                            )
+                            if (slotBadge) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(2.dp)
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(scheme.primary)
+                                        .border(1.5.dp, scheme.surface, CircleShape)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LargeSlotTile(previewApps.getOrNull(0), Modifier.weight(1f))
+                        LargeSlotTile(previewApps.getOrNull(1), Modifier.weight(1f))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LargeSlotTile(previewApps.getOrNull(2), Modifier.weight(1f))
+                        val overflowApps = previewApps.drop(3).take(4)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(4.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    if (isDark) Color.White.copy(alpha = 0.08f)
+                                    else scheme.surfaceContainerHighest.copy(alpha = 0.55f)
+                                )
+                                .clickable(onClick = onOpen),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                for (r in 0..1) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        for (c in 0..1) {
+                                            val mini = overflowApps.getOrNull(r * 2 + c)
+                                            if (mini != null) {
+                                                MiniFolderAppIcon(
+                                                    app = mini,
+                                                    iconEngine = iconEngine,
+                                                    settings = settings,
+                                                    isDark = isDark,
+                                                    size = 16.dp
+                                                )
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(16.dp)
+                                                        .clip(iconShape)
+                                                        .background(
+                                                            if (isDark) Color.White.copy(alpha = 0.10f)
+                                                            else scheme.onSurface.copy(alpha = 0.08f)
+                                                        )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (showLabel) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = folder.title.ifBlank { "Папка" },
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.45f),
+                                offset = Offset(0f, 1.5f),
+                                blurRadius = 4f
+                            )
+                        ),
+                        color = if (isDark || settings.glassDock.enabled) Color.White else scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(2.dp)
+                .graphicsLayer {
+                    alpha = if (isHiddenForDrag) 0f else 1f
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .onGloballyPositioned { tileWindowTopLeft[0] = it.boundsInWindow().topLeft }
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onOpen
+                )
+                .pointerInput(folder.id) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { localOffset ->
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onDragStart(tileWindowTopLeft[0] + localOffset)
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            onDrag(dragAmount)
+                        },
+                        onDragEnd = onDragEnd,
+                        onDragCancel = onDragCancel
+                    )
+                }
+        ) {
+            if (useLargeCrystal) {
+                CrystalGlassSurface(
+                    shape = largeShape,
+                    cornerRadiusDp = 28f,
+                    glass = settings.glassDock,
+                    isDark = isDark,
+                    backdrop = wallpaperBackdrop,
+                    blurredBackdrop = blurredBackdrop,
+                    tintColor = if (isDark) Color(0xFF141824) else Color.White,
+                    elevationDp = 8.dp,
+                    parallaxOffsetPx = parallaxOffsetPx,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    largeInner()
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(largeShape)
+                        .background(
+                            if (isDropTarget) scheme.primaryContainer.copy(alpha = 0.94f)
+                            else scheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.78f else 0.88f)
+                        )
+                        .border(
+                            width = if (isDropTarget) 2.dp else 1.dp,
+                            color = if (isDropTarget) scheme.primary else Color.White.copy(alpha = if (isDark) 0.16f else 0.45f),
+                            shape = largeShape
+                        )
+                ) {
+                    largeInner()
+                }
+            }
+        }
+        return
+    }
 
     Column(
         modifier = modifier

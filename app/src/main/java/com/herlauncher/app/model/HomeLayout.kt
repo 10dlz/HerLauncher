@@ -2,14 +2,18 @@ package com.herlauncher.app.model
 
 enum class BuiltInWidgetType(
     val title: String,
+    val subtitle: String,
     val defaultSpanX: Int,
     val defaultSpanY: Int
 ) {
-    CLOCK_DIGITAL("Часы", 4, 2),
-    CLOCK_ANALOG("Аналоговые часы", 2, 2),
-    CALENDAR_COMPACT("Календарь", 2, 2),
-    BATTERY_DEVICE("Батарея", 2, 1),
-    QUICK_NOTE("Заметка", 4, 1)
+    CLOCK_DIGITAL("Часы", "Цифровые часы и дата Pixel", 4, 2),
+    CLOCK_ANALOG("Аналоговые часы", "Круглый циферблат Material You", 2, 2),
+    WEATHER_CARD("Погода", "Температура и состояние в городе", 2, 2),
+    MEDIA_PLAYER("Медиаплеер", "Обложка трека и управление музыкой", 4, 2),
+    QUICK_CONTROLS("Быстрые тумблеры", "Фонарик, Wi-Fi, Bluetooth и звук", 4, 1),
+    CALENDAR_COMPACT("Календарь", "Сетка текущего месяца", 2, 2),
+    BATTERY_DEVICE("Батарея", "Уровень заряда и статус", 2, 1),
+    QUICK_NOTE("Заметка", "Текст прямо на рабочем столе", 4, 1)
 }
 
 sealed interface HomeItem {
@@ -51,10 +55,11 @@ sealed interface HomeItem {
         override val row: Int,
         override val col: Int,
         val title: String,
-        val appKeys: List<String>
+        val appKeys: List<String>,
+        val isLarge: Boolean = false
     ) : HomeItem {
-        override val spanX: Int = 1
-        override val spanY: Int = 1
+        override val spanX: Int get() = if (isLarge) 2 else 1
+        override val spanY: Int get() = if (isLarge) 2 else 1
     }
 
     data class BuiltInWidget(

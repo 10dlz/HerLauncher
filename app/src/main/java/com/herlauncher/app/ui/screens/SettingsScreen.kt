@@ -42,6 +42,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Animation
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -106,10 +107,14 @@ import com.herlauncher.app.R
 import com.herlauncher.app.UpdateCheckUiState
 import com.herlauncher.app.data.BiometricAuthHelper
 import com.herlauncher.app.data.HerStoreUpdateInfo
+import com.herlauncher.app.data.HerVoicePlaybackState
 import com.herlauncher.app.model.AiProvider
 import com.herlauncher.app.model.AiQwenPresets
+import com.herlauncher.app.model.AiVoiceReplyMode
+import com.herlauncher.app.model.AiVoiceStyle
 import com.herlauncher.app.model.AppAnimationStyle
 import com.herlauncher.app.model.AppInfo
+import com.herlauncher.app.model.DoubleTapAction
 import com.herlauncher.app.model.FolderPreviewStyle
 import com.herlauncher.app.model.GlassDockSettings
 import com.herlauncher.app.model.HomeHeaderStyle
@@ -117,6 +122,7 @@ import com.herlauncher.app.model.IconPackInfo
 import com.herlauncher.app.model.IconShape
 import com.herlauncher.app.model.IconThemeMode
 import com.herlauncher.app.model.LauncherSettings
+import com.herlauncher.app.model.PageTransitionStyle
 import com.herlauncher.app.model.PaletteSource
 import com.herlauncher.app.model.PaletteStyle
 import com.herlauncher.app.model.StylePreset
@@ -195,13 +201,15 @@ fun SettingsScreen(
     onSetEnterLaunchesFirstResult: (Boolean) -> Unit,
     onSetHideKeyboardOnScroll: (Boolean) -> Unit,
     onSetSwipeDownAction: (SwipeDownAction) -> Unit,
-    onSetDoubleTapToLock: (Boolean) -> Unit,
+    onSetDoubleTapAction: (DoubleTapAction) -> Unit,
     onSetShowNotificationDots: (Boolean) -> Unit,
     onSetAppAnimationStyle: (AppAnimationStyle) -> Unit,
+    onSetPageTransitionStyle: (PageTransitionStyle) -> Unit,
     onSetAnimationSpeed: (Float) -> Unit,
     onSetWallpaperZoomOnLaunch: (Boolean) -> Unit,
     onSetWallpaperParallax: (Float) -> Unit,
     onSetDimWallpaperInDark: (Boolean) -> Unit,
+    onSetDebugCheckerboard: (Boolean) -> Unit = {},
     onSetHideStatusBar: (Boolean) -> Unit,
     onSetGlassWidgets: (Boolean) -> Unit,
     onUpdateGlass: ((GlassDockSettings) -> GlassDockSettings) -> Unit,
@@ -213,6 +221,11 @@ fun SettingsScreen(
     onSetAiCatMoodAuto: (Boolean) -> Unit = {},
     onSetAiCatSoundEnabled: (Boolean) -> Unit = {},
     onSetAiSpeakReplies: (Boolean) -> Unit = {},
+    voicePlayback: HerVoicePlaybackState = HerVoicePlaybackState(),
+    onSetAiVoiceStyle: (AiVoiceStyle) -> Unit = {},
+    onSetAiVoiceReplyMode: (AiVoiceReplyMode) -> Unit = {},
+    onSetAiVoiceSpeed: (Float) -> Unit = {},
+    onPreviewAiVoice: (AiVoiceStyle) -> Unit = {},
     onRefreshAiTrialStatus: () -> Unit = {},
     onOpenAiAssistantNow: () -> Unit = {},
     onPickWallpaper: (Uri, Boolean) -> Unit,
@@ -274,6 +287,7 @@ fun SettingsScreen(
                 onUpdateGlass = onUpdateGlass,
                 onSetGlassWidgets = onSetGlassWidgets,
                 onSetWallpaperParallax = onSetWallpaperParallax,
+                onSetDebugCheckerboard = onSetDebugCheckerboard,
                 onPickWallpaper = onPickWallpaper,
                 onClearCustomWallpaperBg = onClearCustomWallpaperBg
             )
@@ -282,6 +296,7 @@ fun SettingsScreen(
                 settings = settings,
                 onBack = { currentPage = SettingsPage.MAIN },
                 onSetStyle = onSetAppAnimationStyle,
+                onSetPageTransition = onSetPageTransitionStyle,
                 onSetSpeed = onSetAnimationSpeed,
                 onSetWallpaperZoom = onSetWallpaperZoomOnLaunch
             )
@@ -300,6 +315,11 @@ fun SettingsScreen(
                 onSetAiCatMoodAuto = onSetAiCatMoodAuto,
                 onSetAiCatSoundEnabled = onSetAiCatSoundEnabled,
                 onSetAiSpeakReplies = onSetAiSpeakReplies,
+                voicePlayback = voicePlayback,
+                onSetAiVoiceStyle = onSetAiVoiceStyle,
+                onSetAiVoiceReplyMode = onSetAiVoiceReplyMode,
+                onSetAiVoiceSpeed = onSetAiVoiceSpeed,
+                onPreviewAiVoice = onPreviewAiVoice,
                 onRefreshTrial = onRefreshAiTrialStatus,
                 onOpenAssistantNow = {
                     onClose()
@@ -325,7 +345,7 @@ fun SettingsScreen(
                 onSetShowSearchInDock = onSetShowSearchInDock,
                 onSetShowHomeLabels = onSetShowHomeLabels,
                 onSetSwipeDownAction = onSetSwipeDownAction,
-                onSetDoubleTapToLock = onSetDoubleTapToLock,
+                onSetDoubleTapAction = onSetDoubleTapAction,
                 onSetDimWallpaperInDark = onSetDimWallpaperInDark,
                 onSetHideStatusBar = onSetHideStatusBar,
                 onOpenWidgetsSheet = {
@@ -503,8 +523,8 @@ private fun PixelSettingsMainScreen(
                 icon = Icons.Outlined.AutoAwesome,
                 badgeColor = scheme.tertiaryContainer,
                 iconTint = scheme.onTertiaryContainer,
-                title = "Котик HerMax · ИИ-ассистент",
-                subtitle = "Qwen 3.5, пробный ИИ и свой API-ключ",
+                title = "HerAi · ИИ-ассистент",
+                subtitle = "Котик HerMax, советы по Her-приложениям и свой ключ",
                 onClick = { onNavigate(SettingsPage.AI_ASSISTANT) }
             ),
             SettingEntry(
@@ -623,7 +643,7 @@ private fun PixelSettingsMainScreen(
                 }
             }
         } else {
-            // Expressive M3 Hero Card: Котик HerMax ИИ Spotlight
+            // Expressive M3 Hero Card: HerAi Spotlight
             Surface(
                 shape = RoundedCornerShape(26.dp),
                 color = scheme.primaryContainer,
@@ -656,7 +676,7 @@ private fun PixelSettingsMainScreen(
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.cat_hermax_main),
-                            contentDescription = "Котик HerMax",
+                            contentDescription = "HerAi · Котик HerMax",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(38.dp)
@@ -665,12 +685,12 @@ private fun PixelSettingsMainScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Котик HerMax · ИИ",
+                            text = "HerAi",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = scheme.onPrimaryContainer
                         )
                         Text(
-                            text = "Qwen 3.5 · Пробный ИИ и ключ",
+                            text = "ИИ экосистемы Her · Котик HerMax",
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onPrimaryContainer.copy(alpha = 0.80f)
                         )
@@ -827,6 +847,7 @@ private fun AnimationsSubscreen(
     settings: LauncherSettings,
     onBack: () -> Unit,
     onSetStyle: (AppAnimationStyle) -> Unit,
+    onSetPageTransition: (PageTransitionStyle) -> Unit,
     onSetSpeed: (Float) -> Unit,
     onSetWallpaperZoom: (Boolean) -> Unit
 ) {
@@ -941,6 +962,37 @@ private fun AnimationsSubscreen(
             checked = settings.wallpaperZoomOnLaunch,
             onCheckedChange = onSetWallpaperZoom
         )
+
+        Spacer(modifier = Modifier.height(14.dp))
+        Text("Перелистывание страниц", style = MaterialTheme.typography.titleMedium, color = scheme.primary)
+        Spacer(modifier = Modifier.height(6.dp))
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = scheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(10.dp)) {
+                PageTransitionStyle.entries.forEach { transition ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onSetPageTransition(transition) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(transition.title, style = MaterialTheme.typography.titleMedium)
+                            Text(transition.subtitle, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                        }
+                        if (settings.pageTransitionStyle == transition) {
+                            Icon(Icons.Outlined.Check, contentDescription = null, tint = scheme.primary)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -963,15 +1015,16 @@ private fun HomeAndGesturesSubscreen(
     onSetShowSearchInDock: (Boolean) -> Unit,
     onSetShowHomeLabels: (Boolean) -> Unit,
     onSetSwipeDownAction: (SwipeDownAction) -> Unit,
-    onSetDoubleTapToLock: (Boolean) -> Unit,
+    onSetDoubleTapAction: (DoubleTapAction) -> Unit,
     onSetDimWallpaperInDark: (Boolean) -> Unit,
+    onSetDebugCheckerboard: (Boolean) -> Unit = {},
     onSetHideStatusBar: (Boolean) -> Unit,
     onOpenWidgetsSheet: () -> Unit
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     var cityDraft by remember(settings.weatherCity) { mutableStateOf(settings.weatherCity) }
-    val lockServiceEnabled = remember(settings.doubleTapToLock) {
+    val lockServiceEnabled = remember(settings.doubleTapAction) {
         HerLockAccessibilityService.isEnabled(context)
     }
 
@@ -1135,7 +1188,12 @@ private fun HomeAndGesturesSubscreen(
         Spacer(modifier = Modifier.height(10.dp))
         Text("Свайп вниз", style = MaterialTheme.typography.titleMedium, color = scheme.primary)
         Spacer(modifier = Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             SwipeDownAction.entries.forEach { action ->
                 FilterChip(
                     selected = settings.swipeDownAction == action,
@@ -1146,23 +1204,35 @@ private fun HomeAndGesturesSubscreen(
             }
         }
 
+        Spacer(modifier = Modifier.height(10.dp))
+        Text("Двойное касание по пустому месту", style = MaterialTheme.typography.titleMedium, color = scheme.primary)
         Spacer(modifier = Modifier.height(8.dp))
-        SettingsSwitchRow(
-            title = "Двойное касание — блокировка",
-            subtitle = if (lockServiceEnabled) "Служба активна" else "Требуется включить в Спец. возможностях",
-            checked = settings.doubleTapToLock,
-            onCheckedChange = { enabled ->
-                onSetDoubleTapToLock(enabled)
-                if (enabled && !HerLockAccessibilityService.isEnabled(context)) {
-                    runCatching {
-                        context.startActivity(
-                            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }
-                }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            DoubleTapAction.entries.forEach { action ->
+                FilterChip(
+                    selected = settings.doubleTapAction == action,
+                    onClick = {
+                        onSetDoubleTapAction(action)
+                        if (action == DoubleTapAction.LOCK_SCREEN && !HerLockAccessibilityService.isEnabled(context)) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                    },
+                    label = { Text(action.title) },
+                    shape = CircleShape
+                )
             }
-        )
-        if (settings.doubleTapToLock && !lockServiceEnabled) {
+        }
+        if (settings.doubleTapAction == DoubleTapAction.LOCK_SCREEN && !lockServiceEnabled) {
+            Spacer(modifier = Modifier.height(6.dp))
             OutlinedButton(
                 onClick = {
                     runCatching {
@@ -1174,7 +1244,7 @@ private fun HomeAndGesturesSubscreen(
                 shape = CircleShape,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Открыть Специальные возможности")
+                Text("Открыть Специальные возможности для блокировки")
             }
         }
 
@@ -1941,6 +2011,11 @@ private fun AiAssistantSubscreen(
     onSetAiCatMoodAuto: (Boolean) -> Unit,
     onSetAiCatSoundEnabled: (Boolean) -> Unit,
     onSetAiSpeakReplies: (Boolean) -> Unit,
+    voicePlayback: HerVoicePlaybackState,
+    onSetAiVoiceStyle: (AiVoiceStyle) -> Unit,
+    onSetAiVoiceReplyMode: (AiVoiceReplyMode) -> Unit,
+    onSetAiVoiceSpeed: (Float) -> Unit,
+    onPreviewAiVoice: (AiVoiceStyle) -> Unit,
     onRefreshTrial: () -> Unit,
     onOpenAssistantNow: () -> Unit
 ) {
@@ -1951,7 +2026,7 @@ private fun AiAssistantSubscreen(
     var baseUrlDraft by remember(settings.aiBaseUrl) { mutableStateOf(settings.aiBaseUrl) }
     var showApiKey by remember { mutableStateOf(false) }
 
-    SubscreenScaffold(title = "Котик HerMax · ИИ", onBack = onBack) {
+    SubscreenScaffold(title = "HerAi", onBack = onBack) {
         Surface(
             shape = RoundedCornerShape(26.dp),
             color = scheme.primaryContainer.copy(alpha = 0.65f),
@@ -1964,18 +2039,18 @@ private fun AiAssistantSubscreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.cat_hermax_main),
-                    contentDescription = "Котик HerMax",
+                    contentDescription = "HerAi · Котик HerMax",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.size(66.dp)
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Котик HerMax ИИ",
+                        text = "HerAi",
                         style = MaterialTheme.typography.titleLarge,
                         color = scheme.onPrimaryContainer
                     )
                     Text(
-                        text = "Открывает приложения голосом и текстом, включает фонарик и отвечает на вопросы.",
+                        text = "Умный ИИ с котиком HerMax: знает настройки HerLauncher, HerMax, HerGram, HerTok, HerTube и HerStore, открывает приложения и отвечает на любые вопросы.",
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onPrimaryContainer.copy(alpha = 0.85f)
                     )
@@ -1992,14 +2067,14 @@ private fun AiAssistantSubscreen(
         ) {
             Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Открыть Котика HerMax")
+            Text("Открыть HerAi")
         }
 
         Spacer(modifier = Modifier.height(10.dp))
 
         SettingsSwitchRow(
-            title = "Показывать ИИ-ассистента",
-            subtitle = "Иконка котика в доке, меню и свайпе",
+            title = "Показывать HerAi",
+            subtitle = "Иконка котика HerMax в доке, меню и свайпе",
             checked = settings.aiEnabled,
             onCheckedChange = onSetAiEnabled
         )
@@ -2044,7 +2119,7 @@ private fun AiAssistantSubscreen(
                             .clip(CircleShape)
                     )
                     Text(
-                        text = "Осталось ${settings.aiTrialRemaining} из ${settings.aiTrialMaxCount} бесплатных запросов (Qwen на сервере HerStore). После лимита или по желанию можно вставить свой ключ.",
+                        text = "Осталось ${settings.aiTrialRemaining} из ${settings.aiTrialMaxCount} бесплатных запросов (HerAi · GPT-OSS 120B на сервере HerStore). После лимита или по желанию можно вставить свой ключ.",
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant
                     )
@@ -2185,25 +2260,129 @@ private fun AiAssistantSubscreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
-        Text("Котик HerMax и голос", style = MaterialTheme.typography.titleMedium, color = scheme.primary)
+        Text("Озвучка Gemini", style = MaterialTheme.typography.titleMedium, color = scheme.primary)
+        Spacer(modifier = Modifier.height(8.dp))
+
+        val isPreviewingCurrent = voicePlayback.messageId == "preview_${settings.aiVoiceStyle.voiceId}" && voicePlayback.isActive
+
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = scheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Голос: ${settings.aiVoiceStyle.title}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = scheme.onSurface
+                        )
+                        Text(
+                            text = settings.aiVoiceStyle.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onPreviewAiVoice(settings.aiVoiceStyle) },
+                        shape = CircleShape
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.VolumeUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            when {
+                                isPreviewingCurrent && voicePlayback.isLoading -> "Загрузка..."
+                                isPreviewingCurrent && voicePlayback.isPlaying -> "Стоп"
+                                else -> "Прослушать"
+                            }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AiVoiceStyle.entries.forEach { voiceStyle ->
+                        FilterChip(
+                            selected = settings.aiVoiceStyle == voiceStyle,
+                            onClick = {
+                                onSetAiVoiceStyle(voiceStyle)
+                                onPreviewAiVoice(voiceStyle)
+                            },
+                            label = { Text(voiceStyle.title) },
+                            shape = CircleShape
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Режим озвучки",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.onSurface
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AiVoiceReplyMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = settings.aiVoiceReplyMode == mode,
+                            onClick = { onSetAiVoiceReplyMode(mode) },
+                            label = { Text(mode.title) },
+                            shape = CircleShape
+                        )
+                    }
+                }
+                Text(
+                    text = settings.aiVoiceReplyMode.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant
+                )
+
+                Text(
+                    text = "Скорость (${String.format(java.util.Locale.US, "%.2f", settings.aiVoiceSpeed).trimEnd('0').trimEnd('.')}×)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.onSurface
+                )
+                Slider(
+                    value = settings.aiVoiceSpeed,
+                    onValueChange = onSetAiVoiceSpeed,
+                    valueRange = 0.85f..1.4f
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        Text("Котик HerMax", style = MaterialTheme.typography.titleMedium, color = scheme.primary)
         Spacer(modifier = Modifier.height(4.dp))
         SettingsSwitchRow(
             title = "Эмоции котика HerMax",
-            subtitle = "Меняет образ когда слушает, думает и открывает",
+            subtitle = "Меняет образ когда слушает, говорит, думает и открывает",
             checked = settings.aiCatMoodAuto,
             onCheckedChange = onSetAiCatMoodAuto
         )
         SettingsSwitchRow(
             title = "Звук «Мяу!» при нажатии",
-            subtitle = "Мяукает когда нажимаешь на котика в окне ИИ",
+            subtitle = "Мяукает когда нажимаешь на котика в окне HerAi",
             checked = settings.aiCatSoundEnabled,
             onCheckedChange = onSetAiCatSoundEnabled
-        )
-        SettingsSwitchRow(
-            title = "Озвучивать ответы голосом",
-            subtitle = "Автоматически зачитывает ответы ассистента",
-            checked = settings.aiSpeakReplies,
-            onCheckedChange = onSetAiSpeakReplies
         )
     }
 }

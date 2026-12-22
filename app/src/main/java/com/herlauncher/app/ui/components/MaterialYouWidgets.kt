@@ -9,6 +9,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,15 +27,30 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.BatteryStd
+import androidx.compose.material.icons.outlined.Bluetooth
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.FlashlightOff
+import androidx.compose.material.icons.outlined.FlashlightOn
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -57,8 +73,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -68,6 +86,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.herlauncher.app.data.MediaPlaybackState
+import com.herlauncher.app.data.WeatherState
 import com.herlauncher.app.model.BuiltInWidgetType
 import com.herlauncher.app.model.GlassDockSettings
 import com.herlauncher.app.model.HomeItem
@@ -86,6 +106,21 @@ fun MaterialYouWidgetCard(
     useGlassSurface: Boolean = true,
     isDark: Boolean = false,
     isHiddenForDrag: Boolean = false,
+    weather: WeatherState? = null,
+    weatherCity: String = "",
+    mediaState: MediaPlaybackState = MediaPlaybackState(),
+    torchEnabled: Boolean = false,
+    torchAvailable: Boolean = false,
+    onRefreshWeather: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onTogglePlayPause: () -> Unit = {},
+    onSkipNext: () -> Unit = {},
+    onSkipPrev: () -> Unit = {},
+    onOpenPlayer: () -> Unit = {},
+    onToggleTorch: () -> Unit = {},
+    onOpenInternet: () -> Unit = {},
+    onOpenBluetooth: () -> Unit = {},
+    onOpenVolume: () -> Unit = {},
     onDragStart: (Offset) -> Unit = {},
     onDrag: (Offset) -> Unit = {},
     onDragEnd: () -> Unit = {},
@@ -119,6 +154,41 @@ fun MaterialYouWidgetCard(
         )
     )
 
+    val clickAction: (() -> Unit)? = when (widget.widgetType) {
+        BuiltInWidgetType.CLOCK_DIGITAL,
+        BuiltInWidgetType.CLOCK_ANALOG -> {
+            {
+                runCatching {
+                    context.startActivity(
+                        Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }
+        }
+        BuiltInWidgetType.CALENDAR_COMPACT -> {
+            {
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_MAIN)
+                            .addCategory(Intent.CATEGORY_APP_CALENDAR)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }
+        }
+        BuiltInWidgetType.WEATHER_CARD -> {
+            {
+                if (weatherCity.isBlank()) onOpenSettings() else onRefreshWeather()
+            }
+        }
+        BuiltInWidgetType.QUICK_NOTE -> {
+            { showNoteEditor = true }
+        }
+        BuiltInWidgetType.MEDIA_PLAYER,
+        BuiltInWidgetType.QUICK_CONTROLS,
+        BuiltInWidgetType.BATTERY_DEVICE -> null
+    }
+
     val cardModifier = modifier
         .fillMaxSize()
         .graphicsLayer {
@@ -127,32 +197,15 @@ fun MaterialYouWidgetCard(
             alpha = if (isHiddenForDrag) 0f else 1f
         }
         .onGloballyPositioned { boxBounds[0] = it.boundsInWindow() }
-        .clickable(
-            interactionSource = interactionSource,
-            indication = null
-        ) {
-            when (widget.widgetType) {
-                BuiltInWidgetType.CLOCK_DIGITAL,
-                BuiltInWidgetType.CLOCK_ANALOG -> {
-                    runCatching {
-                        context.startActivity(
-                            Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }
-                }
-                BuiltInWidgetType.CALENDAR_COMPACT -> {
-                    runCatching {
-                        context.startActivity(
-                            Intent(Intent.ACTION_MAIN)
-                                .addCategory(Intent.CATEGORY_APP_CALENDAR)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }
-                }
-                BuiltInWidgetType.QUICK_NOTE -> showNoteEditor = true
-                BuiltInWidgetType.BATTERY_DEVICE -> Unit
-            }
-        }
+        .then(
+            if (clickAction != null) {
+                Modifier.clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = clickAction
+                )
+            } else Modifier
+        )
         .pointerInput(widget.id) {
             detectDragGesturesAfterLongPress(
                 onDragStart = { localOffset ->
@@ -179,6 +232,22 @@ fun MaterialYouWidgetCard(
         when (widget.widgetType) {
             BuiltInWidgetType.CLOCK_DIGITAL -> DigitalPixelClockContent()
             BuiltInWidgetType.CLOCK_ANALOG -> AnalogScallopedClockContent()
+            BuiltInWidgetType.WEATHER_CARD -> WeatherWidgetContent(weather = weather, weatherCity = weatherCity)
+            BuiltInWidgetType.MEDIA_PLAYER -> MediaPlayerWidgetContent(
+                mediaState = mediaState,
+                onTogglePlayPause = onTogglePlayPause,
+                onSkipNext = onSkipNext,
+                onSkipPrev = onSkipPrev,
+                onOpenPlayer = onOpenPlayer
+            )
+            BuiltInWidgetType.QUICK_CONTROLS -> QuickControlsWidgetContent(
+                torchEnabled = torchEnabled,
+                torchAvailable = torchAvailable,
+                onToggleTorch = onToggleTorch,
+                onOpenInternet = onOpenInternet,
+                onOpenBluetooth = onOpenBluetooth,
+                onOpenVolume = onOpenVolume
+            )
             BuiltInWidgetType.CALENDAR_COMPACT -> CompactCalendarContent()
             BuiltInWidgetType.BATTERY_DEVICE -> BatteryWidgetContent()
             BuiltInWidgetType.QUICK_NOTE -> QuickNoteContent(widget.noteText)
@@ -611,5 +680,298 @@ private fun QuickNoteContent(noteText: String) {
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+@Composable
+private fun WeatherWidgetContent(
+    weather: WeatherState?,
+    weatherCity: String
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(scheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (weather?.isClearOrSunny != false) Icons.Outlined.WbSunny else Icons.Outlined.Cloud,
+                    contentDescription = null,
+                    tint = scheme.onPrimaryContainer,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            if (weather != null) {
+                Icon(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = "Обновить",
+                    tint = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        if (weather != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "${weather.tempCelsius}°",
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        fontSize = 38.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = scheme.onSurface
+                )
+                Text(
+                    text = weather.description,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = scheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = weather.city,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Погода",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = scheme.onSurface
+                )
+                Text(
+                    text = if (weatherCity.isBlank()) "Нажмите, чтобы выбрать город" else "Нажмите для обновления",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaPlayerWidgetContent(
+    mediaState: MediaPlaybackState,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrev: () -> Unit,
+    onOpenPlayer: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val artBmp = mediaState.artwork
+    val hasTrack = mediaState.isActive || mediaState.title.isNotBlank()
+
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(scheme.primaryContainer)
+                .clickable(onClick = onOpenPlayer),
+            contentAlignment = Alignment.Center
+        ) {
+            if (artBmp != null) {
+                Image(
+                    bitmap = artBmp,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.MusicNote,
+                    contentDescription = null,
+                    tint = scheme.onPrimaryContainer,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenPlayer)
+            ) {
+                Text(
+                    text = mediaState.title.ifBlank { "Нет активного трека" },
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = mediaState.artist.ifBlank { if (hasTrack) "Музыка" else "Нажмите на обложку для плеера" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = scheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onSkipPrev)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.SkipPrevious,
+                            contentDescription = "Назад",
+                            tint = scheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = scheme.primary,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onTogglePlayPause)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (mediaState.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            contentDescription = if (mediaState.isPlaying) "Пауза" else "Играть",
+                            tint = scheme.onPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = scheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onSkipNext)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.SkipNext,
+                            contentDescription = "Далее",
+                            tint = scheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickControlsWidgetContent(
+    torchEnabled: Boolean,
+    torchAvailable: Boolean,
+    onToggleTorch: () -> Unit,
+    onOpenInternet: () -> Unit,
+    onOpenBluetooth: () -> Unit,
+    onOpenVolume: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+
+    @Composable
+    fun QuickControlButton(
+        icon: ImageVector,
+        label: String,
+        active: Boolean = false,
+        enabled: Boolean = true,
+        onClick: () -> Unit,
+        modifier: Modifier = Modifier
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = if (active) scheme.primary else scheme.surfaceContainerHighest.copy(alpha = 0.65f),
+            modifier = modifier
+                .height(44.dp)
+                .clip(CircleShape)
+                .clickable(enabled = enabled, onClick = onClick)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (active) scheme.onPrimary else scheme.onSurface,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        QuickControlButton(
+            icon = if (torchEnabled) Icons.Outlined.FlashlightOn else Icons.Outlined.FlashlightOff,
+            label = "Фонарик",
+            active = torchEnabled,
+            enabled = torchAvailable,
+            onClick = onToggleTorch,
+            modifier = Modifier.weight(1f)
+        )
+        QuickControlButton(
+            icon = Icons.Outlined.Wifi,
+            label = "Интернет",
+            onClick = onOpenInternet,
+            modifier = Modifier.weight(1f)
+        )
+        QuickControlButton(
+            icon = Icons.Outlined.Bluetooth,
+            label = "Bluetooth",
+            onClick = onOpenBluetooth,
+            modifier = Modifier.weight(1f)
+        )
+        QuickControlButton(
+            icon = Icons.AutoMirrored.Outlined.VolumeUp,
+            label = "Звук",
+            onClick = onOpenVolume,
+            modifier = Modifier.weight(1f)
+        )
     }
 }

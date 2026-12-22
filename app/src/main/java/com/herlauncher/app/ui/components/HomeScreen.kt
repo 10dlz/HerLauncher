@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -58,13 +59,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -83,12 +87,14 @@ import com.herlauncher.app.data.SystemWidgetController
 import com.herlauncher.app.data.WeatherState
 import com.herlauncher.app.icons.IconEngine
 import com.herlauncher.app.model.AppInfo
+import com.herlauncher.app.model.DoubleTapAction
 import com.herlauncher.app.model.DragSession
 import com.herlauncher.app.model.DragSource
 import com.herlauncher.app.model.DropTarget
 import com.herlauncher.app.model.HomeItem
 import com.herlauncher.app.model.LauncherLayout
 import com.herlauncher.app.model.LauncherSettings
+import com.herlauncher.app.model.PageTransitionStyle
 import com.herlauncher.app.model.SwipeDownAction
 import com.herlauncher.app.service.AppNotificationBadge
 import kotlinx.coroutines.delay
@@ -140,6 +146,7 @@ fun HomeScreen(
     onSkipNext: () -> Unit,
     onSkipPrev: () -> Unit,
     onOpenPlayerApp: () -> Unit,
+    onRefreshWeather: () -> Unit = {},
     onLongPressEmptySpace: () -> Unit,
     onDoubleTapEmptySpace: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -171,8 +178,10 @@ fun HomeScreen(
         currentPageChanged(pagerState.currentPage - smartOffset)
     }
 
-    LaunchedEffect(pagerState.currentPage, pagerState.currentPageOffsetFraction, smartOffset) {
-        onScrollPositionChanged(pagerState.currentPage + pagerState.currentPageOffsetFraction - smartOffset)
+    LaunchedEffect(pagerState, smartOffset) {
+        androidx.compose.runtime.snapshotFlow {
+            pagerState.currentPage + pagerState.currentPageOffsetFraction - smartOffset
+        }.collect { onScrollPositionChanged(it) }
     }
 
     LaunchedEffect(goToHomePageTick) {
@@ -221,15 +230,51 @@ fun HomeScreen(
     val maxPage = (layout.pageCount - 1).coerceAtLeast(0).toFloat()
     val centerPage = (minPage + maxPage) * 0.5f
     val halfSpan = ((maxPage - minPage) * 0.5f).coerceAtLeast(1f)
-    val scrollPos = pagerState.currentPage + pagerState.currentPageOffsetFraction - smartOffset
-    val normalizedParallax = ((scrollPos - centerPage) / halfSpan).coerceIn(-1f, 1f)
-    val parallaxOffsetPx = normalizedParallax * screenWidthPx * 0.042f * settings.wallpaperParallax.coerceIn(0f, 1f)
-    val effectiveBackdrop = wallpaperBackdrop ?: blurredBackdrop
+    val effectiveBackdrop = wallpaperBackdrop
+    val parallaxOffsetPx by androidx.compose.runtime.remember(
+        effectiveBackdrop,
+        settings.useCustomWallpaperBackground,
+        settings.wallpaperParallax,
+        maxPage,
+        minPage,
+        smartOffset,
+        screenWidthPx
+    ) {
+        androidx.compose.runtime.derivedStateOf {
+            if (effectiveBackdrop == null || !settings.useCustomWallpaperBackground || settings.wallpaperParallax <= 0.01f) {
+                0f
+            } else {
+                val scrollPos = pagerState.currentPage - smartOffset
+                val normalizedParallax = ((scrollPos - centerPage) / halfSpan).coerceIn(-1f, 1f)
+                normalizedParallax * screenWidthPx * 0.042f * settings.wallpaperParallax.coerceIn(0f, 1f)
+            }
+        }
+    }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .pointerInput(settings.swipeDownAction, isDragging, resizingItemId, onDesktopPage) {
+    val density = LocalDensity.current
+    val debugCellPx = with(density) { 16.dp.toPx() }
+    var bgBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        if (settings.debugCheckerboard) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInWindow()
+                        if (b != bgBounds) bgBounds = b
+                    }
+            ) {
+                if (bgBounds != androidx.compose.ui.geometry.Rect.Zero) {
+                    drawDebugCheckerboard(windowBounds = bgBounds, cellSizePx = debugCellPx)
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(settings.swipeDownAction, isDragging, resizingItemId, onDesktopPage) {
                 if (isDragging || resizingItemId != null || !onDesktopPage) return@pointerInput
                 var totalDragY = 0f
                 detectVerticalDragGestures(
@@ -360,10 +405,6 @@ fun HomeScreen(
                     )
                 } else {
                     val homePageIndex = pagerIndex - smartOffset
-                    val pageOffset = ((pagerState.currentPage - pagerIndex) + pagerState.currentPageOffsetFraction)
-                        .absoluteValue.coerceIn(0f, 1f)
-                    val pageScale = lerp(0.93f, 1f, 1f - pageOffset)
-                    val pageAlpha = lerp(0.55f, 1f, 1f - pageOffset)
 
                     val pageItems = remember(layout.items, homePageIndex) {
                         layout.items.filter { it.page == homePageIndex }
@@ -381,6 +422,10 @@ fun HomeScreen(
                         activeDropTarget.folderId
                     } else null
 
+                    val draggedHomeItem = (dragSession?.source as? DragSource.Home)?.item
+                    val draggedSpanX = draggedHomeItem?.spanX?.coerceIn(1, settings.gridColumns) ?: 1
+                    val draggedSpanY = draggedHomeItem?.spanY?.coerceIn(1, settings.gridRows) ?: 1
+
                     HomeGridPage(
                         items = pageItems,
                         cols = settings.gridColumns,
@@ -391,7 +436,13 @@ fun HomeScreen(
                         iconEngine = iconEngine,
                         settings = settings,
                         isDark = isDark,
+                        weather = weather,
+                        mediaState = mediaState,
+                        torchEnabled = torchEnabled,
+                        torchAvailable = torchAvailable,
                         draggedHomeId = if (isDragging) draggedHomeId else null,
+                        hoverSpanX = draggedSpanX,
+                        hoverSpanY = draggedSpanY,
                         resizingItemId = resizingItemId,
                         hoverCell = hoverCell,
                         mergeTargetId = mergeTargetId,
@@ -407,6 +458,16 @@ fun HomeScreen(
                         onDragCancel = onDragCancel,
                         onOpenFolder = onOpenFolder,
                         onUpdateQuickNote = onUpdateQuickNote,
+                        onRefreshWeather = onRefreshWeather,
+                        onOpenSettings = onOpenSettings,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onSkipNext = onSkipNext,
+                        onSkipPrev = onSkipPrev,
+                        onOpenPlayerApp = onOpenPlayerApp,
+                        onToggleTorch = onToggleTorch,
+                        onOpenInternet = onOpenInternet,
+                        onOpenBluetooth = onOpenBluetooth,
+                        onOpenVolume = onOpenVolume,
                         onTapEmpty = { if (resizingItemId != null) onFinishResize() },
                         onDoubleTapEmpty = onDoubleTapEmptySpace,
                         onLongPressEmpty = onLongPressEmptySpace,
@@ -416,9 +477,41 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                scaleX = pageScale
-                                scaleY = pageScale
-                                alpha = pageAlpha
+                                val rawOffset = (pagerState.currentPage - pagerIndex) + pagerState.currentPageOffsetFraction
+                                val absOffset = rawOffset.absoluteValue.coerceIn(0f, 1f)
+                                when (settings.pageTransitionStyle) {
+                                    PageTransitionStyle.NONE -> Unit
+                                    PageTransitionStyle.DEPTH -> {
+                                        val pageScale = lerp(0.92f, 1f, 1f - absOffset)
+                                        scaleX = pageScale
+                                        scaleY = pageScale
+                                        alpha = lerp(0.55f, 1f, 1f - absOffset)
+                                    }
+                                    PageTransitionStyle.CUBE -> {
+                                        cameraDistance = 18f * density.density
+                                        transformOrigin = TransformOrigin(if (rawOffset >= 0f) 1f else 0f, 0.5f)
+                                        rotationY = (-rawOffset * 38f).coerceIn(-45f, 45f)
+                                        alpha = lerp(0.45f, 1f, 1f - absOffset * 0.7f)
+                                    }
+                                    PageTransitionStyle.CAROUSEL -> {
+                                        cameraDistance = 16f * density.density
+                                        transformOrigin = TransformOrigin.Center
+                                        rotationY = (-rawOffset * 22f).coerceIn(-28f, 28f)
+                                        val pageScale = lerp(0.84f, 1f, 1f - absOffset)
+                                        scaleX = pageScale
+                                        scaleY = pageScale
+                                        alpha = lerp(0.45f, 1f, 1f - absOffset * 0.8f)
+                                    }
+                                    PageTransitionStyle.STACK -> {
+                                        if (rawOffset > 0f) {
+                                            translationX = rawOffset * size.width * 0.52f
+                                            val pageScale = lerp(0.86f, 1f, 1f - absOffset)
+                                            scaleX = pageScale
+                                            scaleY = pageScale
+                                            alpha = lerp(0.28f, 1f, 1f - absOffset)
+                                        }
+                                    }
+                                }
                             }
                     )
                 }
@@ -499,6 +592,7 @@ fun HomeScreen(
                     parallaxOffsetPx = parallaxOffsetPx
                 )
             }
+        }
         }
     }
 }
@@ -690,7 +784,13 @@ private fun HomeGridPage(
     iconEngine: IconEngine,
     settings: LauncherSettings,
     isDark: Boolean,
+    weather: WeatherState?,
+    mediaState: MediaPlaybackState,
+    torchEnabled: Boolean,
+    torchAvailable: Boolean,
     draggedHomeId: String?,
+    hoverSpanX: Int,
+    hoverSpanY: Int,
     resizingItemId: String?,
     hoverCell: Pair<Int, Int>?,
     mergeTargetId: String?,
@@ -706,6 +806,16 @@ private fun HomeGridPage(
     onDragCancel: () -> Unit,
     onOpenFolder: (HomeItem.FolderItem) -> Unit,
     onUpdateQuickNote: (String, String) -> Unit,
+    onRefreshWeather: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onSkipPrev: () -> Unit,
+    onOpenPlayerApp: () -> Unit,
+    onToggleTorch: () -> Unit,
+    onOpenInternet: () -> Unit,
+    onOpenBluetooth: () -> Unit,
+    onOpenVolume: () -> Unit,
     onTapEmpty: () -> Unit,
     onDoubleTapEmpty: () -> Unit,
     onLongPressEmpty: () -> Unit,
@@ -716,36 +826,10 @@ private fun HomeGridPage(
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val showTwoGlassSheet = settings.glassDock.enabled &&
-        settings.glassDock.twoGlassEnabled &&
-        (wallpaperBackdrop != null || blurredBackdrop != null)
 
     Box(
         modifier = modifier.padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        if (showTwoGlassSheet) {
-            val twoGlassTint = if (isDark) Color(0xFF0E121B) else Color.White
-            val upperGlassSettings = remember(settings.glassDock) {
-                settings.glassDock.copy(
-                    opacity = (settings.glassDock.opacity * 0.50f).coerceIn(0.08f, 0.28f),
-                    tintStrength = (settings.glassDock.tintStrength * 0.45f).coerceIn(0.04f, 0.18f),
-                    blurRadiusDp = (settings.glassDock.blurRadiusDp * 0.65f).coerceIn(6f, 20f)
-                )
-            }
-            CrystalGlassSurface(
-                shape = RoundedCornerShape(30.dp),
-                cornerRadiusDp = 30f,
-                glass = upperGlassSettings,
-                isDark = isDark,
-                backdrop = wallpaperBackdrop,
-                blurredBackdrop = blurredBackdrop,
-                tintColor = twoGlassTint,
-                elevationDp = 4.dp,
-                parallaxOffsetPx = parallaxOffsetPx,
-                modifier = Modifier.matchParentSize()
-            ) {}
-        }
-
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
@@ -755,7 +839,7 @@ private fun HomeGridPage(
                     indication = null,
                     onClick = onTapEmpty,
                     onDoubleClick = {
-                        if (settings.doubleTapToLock) onDoubleTapEmpty()
+                        if (settings.doubleTapAction != DoubleTapAction.NONE) onDoubleTapEmpty()
                     },
                     onLongClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -770,8 +854,10 @@ private fun HomeGridPage(
 
         if (hoverCell != null) {
             val (hr, hc) = hoverCell
-            val safeR = hr.coerceIn(0, (rows - 1).coerceAtLeast(0))
-            val safeC = hc.coerceIn(0, (cols - 1).coerceAtLeast(0))
+            val spanW = hoverSpanX.coerceIn(1, cols)
+            val spanH = hoverSpanY.coerceIn(1, rows)
+            val safeR = hr.coerceIn(0, (rows - spanH).coerceAtLeast(0))
+            val safeC = hc.coerceIn(0, (cols - spanW).coerceAtLeast(0))
             val targetOffset by animateIntOffsetAsState(
                 targetValue = IntOffset(
                     (safeC * cellWidthPx).roundToInt(),
@@ -783,7 +869,7 @@ private fun HomeGridPage(
             Box(
                 modifier = Modifier
                     .offset { targetOffset }
-                    .size(width = cellWidth, height = cellHeight)
+                    .size(width = cellWidth * spanW, height = cellHeight * spanH)
                     .padding(6.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f))
@@ -882,13 +968,16 @@ private fun HomeGridPage(
                                 isHiddenForDrag = isHiddenForDrag,
                                 isDropTarget = item.id == folderDropTargetId,
                                 hasNotificationDot = folderHasBadge,
+                                notificationBadges = notificationBadges,
                                 onOpen = { onOpenFolder(item) },
+                                onLaunchDirectApp = onLaunchApp,
                                 onDragStart = { offset -> onDragStartItem(item, null, offset) },
                                 onDrag = onDrag,
                                 onDragEnd = onDragEnd,
                                 onDragCancel = onDragCancel,
                                 wallpaperBackdrop = wallpaperBackdrop,
-                                blurredBackdrop = blurredBackdrop
+                                blurredBackdrop = blurredBackdrop,
+                                parallaxOffsetPx = parallaxOffsetPx
                             )
                         }
                         is HomeItem.BuiltInWidget -> {
@@ -897,6 +986,21 @@ private fun HomeGridPage(
                                 useGlassSurface = settings.glassWidgets,
                                 isDark = isDark,
                                 isHiddenForDrag = isHiddenForDrag,
+                                weather = weather,
+                                weatherCity = settings.weatherCity,
+                                mediaState = mediaState,
+                                torchEnabled = torchEnabled,
+                                torchAvailable = torchAvailable,
+                                onRefreshWeather = onRefreshWeather,
+                                onOpenSettings = onOpenSettings,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onSkipNext = onSkipNext,
+                                onSkipPrev = onSkipPrev,
+                                onOpenPlayer = onOpenPlayerApp,
+                                onToggleTorch = onToggleTorch,
+                                onOpenInternet = onOpenInternet,
+                                onOpenBluetooth = onOpenBluetooth,
+                                onOpenVolume = onOpenVolume,
                                 onDragStart = { offset -> onDragStartItem(item, null, offset) },
                                 onDrag = onDrag,
                                 onDragEnd = onDragEnd,

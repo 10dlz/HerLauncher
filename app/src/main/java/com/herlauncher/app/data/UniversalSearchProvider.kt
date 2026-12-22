@@ -76,6 +76,20 @@ object UniversalSearchProvider {
             subtitle = "Управление установленными программами",
             keywords = listOf("приложения", "уведомления", "apps"),
             action = Settings.ACTION_APPLICATION_SETTINGS
+        ),
+        SystemSettingShortcut(
+            id = "accessibility",
+            title = "Специальные возможности",
+            subtitle = "Блокировка двойным касанием",
+            keywords = listOf("спец", "возможности", "accessibility", "блокировка"),
+            action = Settings.ACTION_ACCESSIBILITY_SETTINGS
+        ),
+        SystemSettingShortcut(
+            id = "date",
+            title = "Дата и время",
+            subtitle = "Часовой пояс и формат 24ч",
+            keywords = listOf("дата", "время", "часы", "time", "date"),
+            action = Settings.ACTION_DATE_SETTINGS
         )
     )
 
@@ -147,12 +161,28 @@ object UniversalSearchProvider {
         }
     }
 
+    fun openPlayStoreSearch(context: Context, query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty()) return
+        val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=${Uri.encode(clean)}&c=apps"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(marketIntent) }.onFailure {
+            runCatching {
+                val web = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://play.google.com/store/search?q=${Uri.encode(clean)}&c=apps")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(web)
+            }
+        }
+    }
+
     /**
      * Offline unit converter (lengths, weight, data, temperature, time).
      */
     fun convertUnits(raw: String): String? {
         val text = raw.trim().lowercase().replace(",", ".")
-        val match = Regex("""^(-?\d+(?:\.\d+)?)\s*([a-zа-я°]+)\s*(?:в|->|to|=)?\s*([a-zа-я°]*)$""")
+        val match = Regex("""^(-?\d+(?:\.\d+)?)\s*([a-zа-я°/]+)\s*(?:в|->|to|=)?\s*([a-zа-я°/]*)$""")
             .matchEntire(text) ?: return null
 
         val value = match.groupValues[1].toDoubleOrNull() ?: return null
@@ -172,9 +202,19 @@ object UniversalSearchProvider {
             from in setOf("г", "g") && (to in setOf("кг", "kg")) -> fmt(value / 1000.0, "кг")
             from in setOf("гб", "gb") && (to.isEmpty() || to in setOf("мб", "mb")) -> fmt(value * 1024.0, "МБ")
             from in setOf("мб", "mb") && (to in setOf("гб", "gb")) -> fmt(value / 1024.0, "ГБ")
+            from in setOf("мб", "mb") && to in setOf("кб", "kb") -> fmt(value * 1024.0, "КБ")
+            from in setOf("кб", "kb") && to in setOf("б", "b", "байт") -> fmt(value * 1024.0, "Б")
             from in setOf("ч", "час", "h") && (to.isEmpty() || to in setOf("мин", "m", "min")) -> fmt(value * 60.0, "мин")
             from in setOf("мин", "min") && (to in setOf("ч", "h")) -> fmt(value / 60.0, "ч")
+            from in setOf("см", "cm") && (to.isEmpty() || to in setOf("мм", "mm")) -> fmt(value * 10.0, "мм")
+            from in setOf("см", "cm") && to in setOf("м", "m") -> fmt(value / 100.0, "м")
+            from in setOf("дюйм", "дюйма", "дюймов", "in", "inch") && (to.isEmpty() || to in setOf("см", "cm")) -> fmt(value * 2.54, "см")
+            from in setOf("м/с", "мс", "m/s") && (to.isEmpty() || to in setOf("км/ч", "кмч", "km/h", "kmh")) -> fmt(value * 3.6, "км/ч")
+            from in setOf("км/ч", "кмч", "km/h", "kmh") && (to.isEmpty() || to in setOf("м/с", "мс", "m/s")) -> fmt(value / 3.6, "м/с")
+            from in setOf("квт", "kw") && (to.isEmpty() || to in setOf("лс", "hp")) -> fmt(value * 1.35962, "л.с.")
+            from in setOf("лс", "hp") && (to.isEmpty() || to in setOf("квт", "kw")) -> fmt(value / 1.35962, "кВт")
             from in setOf("c", "с", "°c") && to in setOf("f", "°f") -> fmt(value * 9.0 / 5.0 + 32.0, "°F")
+            from in setOf("c", "с", "°c") && to in setOf("k", "к") -> fmt(value + 273.15, "K")
             from in setOf("f", "°f") && to in setOf("c", "с", "°c") -> fmt((value - 32.0) * 5.0 / 9.0, "°C")
             from in setOf("mi", "миль") -> fmt(value * 1.60934, "км")
             else -> null

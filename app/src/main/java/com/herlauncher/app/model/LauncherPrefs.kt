@@ -55,11 +55,27 @@ enum class AppAnimationStyle(val title: String, val subtitle: String) {
     OFF("Выкл.", "Без анимаций переходов")
 }
 
+enum class PageTransitionStyle(val title: String, val subtitle: String) {
+    NONE("Обычный", "Стандартная прокрутка без искажений"),
+    DEPTH("Глубина", "Мягкий масштаб и прозрачность краёв"),
+    CUBE("3D Куб", "Плавный объёмный поворот страниц"),
+    CAROUSEL("Карусель", "Перспектива и лёгкий наклон карточек"),
+    STACK("Карточки", "Новая страница наезжает поверх старой")
+}
+
 enum class SwipeDownAction(val title: String) {
     NOTIFICATIONS("Шторка уведомлений"),
     SEARCH("Поиск"),
-    ASSISTANT("Котик HerMax ИИ"),
+    ASSISTANT("HerAi"),
     NONE("Отключено")
+}
+
+enum class DoubleTapAction(val title: String) {
+    NONE("Отключено"),
+    LOCK_SCREEN("Блокировка экрана"),
+    ASSISTANT("Открыть HerAi"),
+    SEARCH("Поиск и меню"),
+    NOTIFICATIONS("Шторка уведомлений")
 }
 
 enum class AiProvider(
@@ -70,9 +86,9 @@ enum class AiProvider(
 ) {
     OPENROUTER(
         title = "OpenRouter",
-        subtitle = "Qwen 3.5 и другие модели через единый ключ",
+        subtitle = "Qwen 3.5 и другие умные модели через единый ключ",
         defaultBaseUrl = "https://openrouter.ai/api/v1",
-        defaultModel = "qwen/qwen3.5-flash-02-23"
+        defaultModel = "qwen/qwen3.5-plus-02-15"
     ),
     DASHSCOPE(
         title = "Alibaba DashScope",
@@ -88,6 +104,25 @@ enum class AiProvider(
     )
 }
 
+enum class AiVoiceStyle(
+    val voiceId: String,
+    val title: String,
+    val subtitle: String
+) {
+    KORE("Kore", "Kore", "Чистый женский голос Gemini"),
+    AOEDE("Aoede", "Aoede", "Мягкий тёплый женский"),
+    ZEPHYR("Zephyr", "Zephyr", "Лёгкий и живой"),
+    PUCK("Puck", "Puck", "Живой мужской"),
+    CHARON("Charon", "Charon", "Спокойный мужской"),
+    FENRIR("Fenrir", "Fenrir", "Глубокий мужской")
+}
+
+enum class AiVoiceReplyMode(val title: String, val subtitle: String) {
+    VOICE_ONLY("На голос", "Озвучивает ответ, когда спрашиваешь микрофоном"),
+    ALWAYS("Всегда", "Озвучивает каждый ответ HerAi"),
+    MANUAL("Вручную", "Только по кнопке «Озвучить»")
+}
+
 data class AiModelPreset(
     val id: String,
     val label: String,
@@ -95,12 +130,12 @@ data class AiModelPreset(
 )
 
 object AiQwenPresets {
-    const val DEFAULT_MODEL_ID = "qwen/qwen3.5-flash-02-23"
+    const val DEFAULT_MODEL_ID = "qwen/qwen3.5-plus-02-15"
     val list = listOf(
-        AiModelPreset("qwen/qwen3.5-flash-02-23", "Qwen 3.5 Flash", AiProvider.OPENROUTER),
-        AiModelPreset("qwen/qwen3.5-plus-02-15", "Qwen 3.5 Plus", AiProvider.OPENROUTER),
+        AiModelPreset("qwen/qwen3.5-plus-02-15", "Qwen 3.5 Plus (Умная)", AiProvider.OPENROUTER),
         AiModelPreset("qwen/qwen3.5-35b-a3b", "Qwen 3.5 35B A3B", AiProvider.OPENROUTER),
         AiModelPreset("qwen/qwen3.5-27b", "Qwen 3.5 27B", AiProvider.OPENROUTER),
+        AiModelPreset("qwen/qwen3.5-flash-02-23", "Qwen 3.5 Flash (Быстрая)", AiProvider.OPENROUTER),
         AiModelPreset("qwen/qwen3.5-9b", "Qwen 3.5 9B", AiProvider.OPENROUTER),
         AiModelPreset("qwen3.5-plus", "Qwen 3.5 Plus (DashScope)", AiProvider.DASHSCOPE),
         AiModelPreset("qwen3.5-flash", "Qwen 3.5 Flash (DashScope)", AiProvider.DASHSCOPE)
@@ -189,10 +224,11 @@ data class LauncherSettings(
     val enterLaunchesFirstResult: Boolean = true,
     val hideKeyboardOnScroll: Boolean = true,
     val swipeDownAction: SwipeDownAction = SwipeDownAction.NOTIFICATIONS,
-    val doubleTapToLock: Boolean = false,
+    val doubleTapAction: DoubleTapAction = DoubleTapAction.NONE,
     val showNotificationDots: Boolean = true,
     val folderPreviewStyle: FolderPreviewStyle = FolderPreviewStyle.GRID_2X2,
     val appAnimationStyle: AppAnimationStyle = AppAnimationStyle.PIXEL_SPRING,
+    val pageTransitionStyle: PageTransitionStyle = PageTransitionStyle.DEPTH,
     val animationSpeed: Float = 1.0f,
     val wallpaperZoomOnLaunch: Boolean = true,
     val wallpaperParallax: Float = 0.45f,
@@ -206,20 +242,27 @@ data class LauncherSettings(
     val customSwipeUpByKey: Map<String, String> = emptyMap(),
     val customWallpaperPath: String? = null,
     val useCustomWallpaperBackground: Boolean = false,
+    val debugCheckerboard: Boolean = false,
     val aiEnabled: Boolean = true,
     val aiProvider: AiProvider = AiProvider.OPENROUTER,
     val aiModel: String = AiQwenPresets.DEFAULT_MODEL_ID,
     val aiApiKey: String = "",
     val aiBaseUrl: String = "",
     val aiTrialUsedCount: Int = 0,
-    val aiTrialMaxCount: Int = 30,
+    val aiTrialMaxCount: Int = 150,
     val aiTrialResetsAtMs: Long = 0L,
     val aiCatMoodAuto: Boolean = true,
     val aiCatSoundEnabled: Boolean = true,
-    val aiSpeakReplies: Boolean = false
+    val aiSpeakReplies: Boolean = false,
+    val aiVoiceStyle: AiVoiceStyle = AiVoiceStyle.KORE,
+    val aiVoiceReplyMode: AiVoiceReplyMode = AiVoiceReplyMode.VOICE_ONLY,
+    val aiVoiceSpeed: Float = 1.0f
 ) {
     val swipeDownForNotifications: Boolean
         get() = swipeDownAction == SwipeDownAction.NOTIFICATIONS
+
+    val doubleTapToLock: Boolean
+        get() = doubleTapAction == DoubleTapAction.LOCK_SCREEN
 
     val hasCustomAiKey: Boolean
         get() = aiApiKey.isNotBlank()

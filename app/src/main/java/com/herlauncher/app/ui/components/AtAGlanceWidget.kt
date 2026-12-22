@@ -147,13 +147,18 @@ fun AtAGlanceWidget(
         }
     }
 
-    val textColor = if (onWallpaperSurface) Color.White else MaterialTheme.colorScheme.onSurface
-    val shadow = if (onWallpaperSurface) {
-        Shadow(Color.Black.copy(alpha = 0.42f), Offset(0f, 1.5f), 6f)
-    } else null
     val scheme = MaterialTheme.colorScheme
     val glass = settings?.glassDock ?: GlassDockSettings()
     val useCrystal = glass.enabled && (wallpaperBackdrop != null || blurredBackdrop != null)
+    val useTwoGlassHeader = glass.enabled && glass.twoGlassEnabled
+    val textColor = when {
+        useTwoGlassHeader -> if (isDark) Color.White else scheme.onSurface
+        onWallpaperSurface -> Color.White
+        else -> scheme.onSurface
+    }
+    val shadow = if (onWallpaperSurface && !useTwoGlassHeader) {
+        Shadow(Color.Black.copy(alpha = 0.42f), Offset(0f, 1.5f), 6f)
+    } else null
 
     when (headerStyle) {
         HomeHeaderStyle.COMPACT -> {
@@ -228,87 +233,110 @@ fun AtAGlanceWidget(
         }
 
         HomeHeaderStyle.EXPRESSIVE_CLOCK -> {
-            Column(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 22.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = timeLabel,
-                        style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 46.sp,
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = (-1.4).sp,
-                            shadow = shadow
+            val headerContent: @Composable () -> Unit = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = if (useTwoGlassHeader) 16.dp else 22.dp,
+                            vertical = if (useTwoGlassHeader) 12.dp else 4.dp
                         ),
-                        color = textColor,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { openAlarms() }
-                    )
-
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { openCalendar() }
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = dateLabel,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.SemiBold,
+                            text = timeLabel,
+                            style = MaterialTheme.typography.displayLarge.copy(
+                                fontSize = if (useTwoGlassHeader) 42.sp else 46.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = (-1.4).sp,
                                 shadow = shadow
                             ),
-                            color = textColor
+                            color = textColor,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { openAlarms() }
                         )
-                        if (showWeather && weather != null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (weather.isClearOrSunny) Icons.Outlined.WbSunny else Icons.Outlined.Cloud,
-                                    contentDescription = null,
-                                    tint = if (weather.isClearOrSunny) Color(0xFFFFD166) else textColor.copy(alpha = 0.88f),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "${weather.tempCelsius}° · ${weather.description}",
-                                    style = MaterialTheme.typography.labelMedium.copy(shadow = shadow),
-                                    color = textColor.copy(alpha = 0.90f)
-                                )
+
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { openCalendar() }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = dateLabel,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    shadow = shadow
+                                ),
+                                color = textColor
+                            )
+                            if (showWeather && weather != null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (weather.isClearOrSunny) Icons.Outlined.WbSunny else Icons.Outlined.Cloud,
+                                        contentDescription = null,
+                                        tint = if (weather.isClearOrSunny) Color(0xFFFFD166) else textColor.copy(alpha = 0.88f),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "${weather.tempCelsius}° · ${weather.description}",
+                                        style = MaterialTheme.typography.labelMedium.copy(shadow = shadow),
+                                        color = textColor.copy(alpha = 0.90f)
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                // Single uncluttered editorial inline status + optional slim media pill
-                EditorialStatusRow(
-                    weather = null,
-                    showWeather = false,
-                    nextAlarm = nextAlarm,
-                    batteryStatus = batteryStatus,
-                    showMedia = showMedia,
-                    mediaState = mediaState,
-                    textColor = textColor,
-                    shadow = shadow,
-                    glass = glass,
+                    EditorialStatusRow(
+                        weather = null,
+                        showWeather = false,
+                        nextAlarm = nextAlarm,
+                        batteryStatus = batteryStatus,
+                        showMedia = showMedia,
+                        mediaState = mediaState,
+                        textColor = textColor,
+                        shadow = shadow,
+                        glass = glass,
+                        isDark = isDark,
+                        useCrystal = useCrystal,
+                        wallpaperBackdrop = wallpaperBackdrop,
+                        blurredBackdrop = blurredBackdrop,
+                        parallaxOffsetPx = parallaxOffsetPx,
+                        onOpenAlarms = ::openAlarms,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onOpenPlayer = onOpenPlayer
+                    )
+                }
+            }
+
+            if (useTwoGlassHeader) {
+                CrystalGlassSurface(
+                    shape = RoundedCornerShape(26.dp),
+                    cornerRadiusDp = 26f,
+                    glass = glass.copy(opacity = (glass.opacity * 0.82f).coerceIn(0.12f, 0.42f)),
                     isDark = isDark,
-                    useCrystal = useCrystal,
-                    wallpaperBackdrop = wallpaperBackdrop,
+                    backdrop = wallpaperBackdrop,
                     blurredBackdrop = blurredBackdrop,
+                    tintColor = if (isDark) Color(0xFF10131C) else Color.White,
+                    elevationDp = 8.dp,
                     parallaxOffsetPx = parallaxOffsetPx,
-                    onOpenAlarms = ::openAlarms,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onOpenPlayer = onOpenPlayer
-                )
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) { headerContent() }
+            } else {
+                Box(modifier = modifier.fillMaxWidth()) { headerContent() }
             }
         }
 
@@ -441,46 +469,70 @@ fun AtAGlanceWidget(
         }
 
         HomeHeaderStyle.PIXEL_AT_A_GLANCE -> {
-            Column(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 22.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = dateLabel,
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = (-0.4).sp,
-                        shadow = shadow
-                    ),
-                    color = textColor,
+            val pixelHeaderInner: @Composable () -> Unit = {
+                Column(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { openCalendar() }
-                        .padding(vertical = 2.dp)
-                )
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = if (useTwoGlassHeader) 16.dp else 22.dp,
+                            vertical = if (useTwoGlassHeader) 12.dp else 6.dp
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = dateLabel,
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = if (useTwoGlassHeader) 22.sp else 24.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = (-0.4).sp,
+                            shadow = shadow
+                        ),
+                        color = textColor,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { openCalendar() }
+                            .padding(vertical = 2.dp)
+                    )
 
-                EditorialStatusRow(
-                    weather = weather,
-                    showWeather = showWeather,
-                    nextAlarm = nextAlarm,
-                    batteryStatus = batteryStatus,
-                    showMedia = showMedia,
-                    mediaState = mediaState,
-                    textColor = textColor,
-                    shadow = shadow,
-                    glass = glass,
+                    EditorialStatusRow(
+                        weather = weather,
+                        showWeather = showWeather,
+                        nextAlarm = nextAlarm,
+                        batteryStatus = batteryStatus,
+                        showMedia = showMedia,
+                        mediaState = mediaState,
+                        textColor = textColor,
+                        shadow = shadow,
+                        glass = glass,
+                        isDark = isDark,
+                        useCrystal = useCrystal,
+                        wallpaperBackdrop = wallpaperBackdrop,
+                        blurredBackdrop = blurredBackdrop,
+                        parallaxOffsetPx = parallaxOffsetPx,
+                        onOpenAlarms = ::openAlarms,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onOpenPlayer = onOpenPlayer
+                    )
+                }
+            }
+
+            if (useTwoGlassHeader) {
+                CrystalGlassSurface(
+                    shape = RoundedCornerShape(24.dp),
+                    cornerRadiusDp = 24f,
+                    glass = glass.copy(opacity = (glass.opacity * 0.82f).coerceIn(0.12f, 0.42f)),
                     isDark = isDark,
-                    useCrystal = useCrystal,
-                    wallpaperBackdrop = wallpaperBackdrop,
+                    backdrop = wallpaperBackdrop,
                     blurredBackdrop = blurredBackdrop,
+                    tintColor = if (isDark) Color(0xFF10131C) else Color.White,
+                    elevationDp = 8.dp,
                     parallaxOffsetPx = parallaxOffsetPx,
-                    onOpenAlarms = ::openAlarms,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onOpenPlayer = onOpenPlayer
-                )
+                    modifier = modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) { pixelHeaderInner() }
+            } else {
+                Box(modifier = modifier.fillMaxWidth()) { pixelHeaderInner() }
             }
         }
     }

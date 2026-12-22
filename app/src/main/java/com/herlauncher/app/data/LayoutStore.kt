@@ -13,9 +13,12 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.herlauncher.app.model.AiProvider
 import com.herlauncher.app.model.AiQwenPresets
+import com.herlauncher.app.model.AiVoiceReplyMode
+import com.herlauncher.app.model.AiVoiceStyle
 import com.herlauncher.app.model.AppAnimationStyle
 import com.herlauncher.app.model.AppInfo
 import com.herlauncher.app.model.BuiltInWidgetType
+import com.herlauncher.app.model.DoubleTapAction
 import com.herlauncher.app.model.FolderPreviewStyle
 import com.herlauncher.app.model.GlassDockSettings
 import com.herlauncher.app.model.GlassStyle
@@ -26,6 +29,7 @@ import com.herlauncher.app.model.IconThemeMode
 import com.herlauncher.app.model.LauncherLayout
 import com.herlauncher.app.model.LauncherSettings
 import com.herlauncher.app.model.MonetPresets
+import com.herlauncher.app.model.PageTransitionStyle
 import com.herlauncher.app.model.PaletteSource
 import com.herlauncher.app.model.PaletteStyle
 import com.herlauncher.app.model.SwipeDownAction
@@ -86,9 +90,11 @@ class LayoutStore(private val context: Context) {
         val SWIPE_DOWN_NOTIFS = booleanPreferencesKey("swipe_down_notifs")
         val SWIPE_DOWN_ACTION = stringPreferencesKey("swipe_down_action")
         val DOUBLE_TAP_LOCK = booleanPreferencesKey("double_tap_lock")
+        val DOUBLE_TAP_ACTION = stringPreferencesKey("double_tap_action")
         val SHOW_NOTIF_DOTS = booleanPreferencesKey("show_notif_dots")
         val FOLDER_PREVIEW_STYLE = stringPreferencesKey("folder_preview_style")
         val APP_ANIM_STYLE = stringPreferencesKey("app_anim_style")
+        val PAGE_TRANSITION_STYLE = stringPreferencesKey("page_transition_style")
         val ANIM_SPEED = floatPreferencesKey("anim_speed")
         val WALLPAPER_ZOOM_LAUNCH = booleanPreferencesKey("wallpaper_zoom_launch")
         val WALLPAPER_PARALLAX = floatPreferencesKey("wallpaper_parallax")
@@ -111,6 +117,7 @@ class LayoutStore(private val context: Context) {
         val CUSTOM_SWIPE_UP_JSON = stringPreferencesKey("custom_swipe_up_json")
         val CUSTOM_WALLPAPER_PATH = stringPreferencesKey("custom_wallpaper_path")
         val USE_CUSTOM_WALLPAPER_BG = booleanPreferencesKey("use_custom_wallpaper_bg")
+        val DEBUG_CHECKERBOARD = booleanPreferencesKey("debug_checkerboard")
         val AI_ENABLED = booleanPreferencesKey("ai_enabled")
         val AI_PROVIDER = stringPreferencesKey("ai_provider")
         val AI_MODEL = stringPreferencesKey("ai_model")
@@ -122,6 +129,10 @@ class LayoutStore(private val context: Context) {
         val AI_CAT_MOOD_AUTO = booleanPreferencesKey("ai_cat_mood_auto")
         val AI_CAT_SOUND = booleanPreferencesKey("ai_cat_sound")
         val AI_SPEAK_REPLIES = booleanPreferencesKey("ai_speak_replies")
+        val AI_VOICE_STYLE = stringPreferencesKey("ai_voice_style")
+        val AI_VOICE_REPLY_MODE = stringPreferencesKey("ai_voice_reply_mode")
+        val AI_VOICE_SPEED = floatPreferencesKey("ai_voice_speed")
+        val AI_LIVE_VOICE_LOOP = booleanPreferencesKey("ai_live_voice_loop")
     }
 
     private val layoutFile = File(context.filesDir, "her_layout.json")
@@ -132,6 +143,9 @@ class LayoutStore(private val context: Context) {
         val swipeAction = prefs[Keys.SWIPE_DOWN_ACTION]
             ?.let { runCatching { SwipeDownAction.valueOf(it) }.getOrNull() }
             ?: if (prefs[Keys.SWIPE_DOWN_NOTIFS] ?: true) SwipeDownAction.NOTIFICATIONS else SwipeDownAction.NONE
+        val doubleTapAction = prefs[Keys.DOUBLE_TAP_ACTION]
+            ?.let { runCatching { DoubleTapAction.valueOf(it) }.getOrNull() }
+            ?: if (prefs[Keys.DOUBLE_TAP_LOCK] == true) DoubleTapAction.LOCK_SCREEN else DoubleTapAction.NONE
 
         return LauncherSettings(
             themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
@@ -177,7 +191,7 @@ class LayoutStore(private val context: Context) {
             enterLaunchesFirstResult = prefs[Keys.ENTER_LAUNCHES_FIRST] ?: true,
             hideKeyboardOnScroll = prefs[Keys.HIDE_KB_SCROLL] ?: true,
             swipeDownAction = swipeAction,
-            doubleTapToLock = prefs[Keys.DOUBLE_TAP_LOCK] ?: false,
+            doubleTapAction = doubleTapAction,
             showNotificationDots = prefs[Keys.SHOW_NOTIF_DOTS] ?: true,
             folderPreviewStyle = prefs[Keys.FOLDER_PREVIEW_STYLE]
                 ?.let { runCatching { FolderPreviewStyle.valueOf(it) }.getOrNull() }
@@ -185,6 +199,9 @@ class LayoutStore(private val context: Context) {
             appAnimationStyle = prefs[Keys.APP_ANIM_STYLE]
                 ?.let { runCatching { AppAnimationStyle.valueOf(it) }.getOrNull() }
                 ?: AppAnimationStyle.PIXEL_SPRING,
+            pageTransitionStyle = prefs[Keys.PAGE_TRANSITION_STYLE]
+                ?.let { runCatching { PageTransitionStyle.valueOf(it) }.getOrNull() }
+                ?: PageTransitionStyle.DEPTH,
             animationSpeed = prefs[Keys.ANIM_SPEED] ?: 1.0f,
             wallpaperZoomOnLaunch = prefs[Keys.WALLPAPER_ZOOM_LAUNCH] ?: true,
             wallpaperParallax = prefs[Keys.WALLPAPER_PARALLAX] ?: 0.45f,
@@ -210,6 +227,7 @@ class LayoutStore(private val context: Context) {
             customSwipeUpByKey = decodeStringMap(prefs[Keys.CUSTOM_SWIPE_UP_JSON]),
             customWallpaperPath = prefs[Keys.CUSTOM_WALLPAPER_PATH]?.takeIf { it.isNotBlank() },
             useCustomWallpaperBackground = prefs[Keys.USE_CUSTOM_WALLPAPER_BG] ?: false,
+            debugCheckerboard = prefs[Keys.DEBUG_CHECKERBOARD] ?: false,
             aiEnabled = prefs[Keys.AI_ENABLED] ?: true,
             aiProvider = prefs[Keys.AI_PROVIDER]?.let { runCatching { AiProvider.valueOf(it) }.getOrNull() }
                 ?: AiProvider.OPENROUTER,
@@ -217,11 +235,16 @@ class LayoutStore(private val context: Context) {
             aiApiKey = prefs[Keys.AI_API_KEY] ?: "",
             aiBaseUrl = prefs[Keys.AI_BASE_URL] ?: "",
             aiTrialUsedCount = (prefs[Keys.AI_TRIAL_USED] ?: 0).coerceAtLeast(0),
-            aiTrialMaxCount = (prefs[Keys.AI_TRIAL_MAX] ?: 30).coerceAtLeast(1),
+            aiTrialMaxCount = (prefs[Keys.AI_TRIAL_MAX] ?: 150).coerceAtLeast(1),
             aiTrialResetsAtMs = prefs[Keys.AI_TRIAL_RESETS_AT] ?: 0L,
             aiCatMoodAuto = prefs[Keys.AI_CAT_MOOD_AUTO] ?: true,
             aiCatSoundEnabled = prefs[Keys.AI_CAT_SOUND] ?: true,
-            aiSpeakReplies = prefs[Keys.AI_SPEAK_REPLIES] ?: false
+            aiSpeakReplies = prefs[Keys.AI_SPEAK_REPLIES] ?: false,
+            aiVoiceStyle = prefs[Keys.AI_VOICE_STYLE]?.let { runCatching { AiVoiceStyle.valueOf(it) }.getOrNull() }
+                ?: AiVoiceStyle.KORE,
+            aiVoiceReplyMode = prefs[Keys.AI_VOICE_REPLY_MODE]?.let { runCatching { AiVoiceReplyMode.valueOf(it) }.getOrNull() }
+                ?: if (prefs[Keys.AI_SPEAK_REPLIES] == true) AiVoiceReplyMode.ALWAYS else AiVoiceReplyMode.VOICE_ONLY,
+            aiVoiceSpeed = (prefs[Keys.AI_VOICE_SPEED] ?: 1.0f).coerceIn(0.85f, 1.4f)
         )
     }
 
@@ -269,9 +292,11 @@ class LayoutStore(private val context: Context) {
             prefs[Keys.SWIPE_DOWN_NOTIFS] = updated.swipeDownForNotifications
             prefs[Keys.SWIPE_DOWN_ACTION] = updated.swipeDownAction.name
             prefs[Keys.DOUBLE_TAP_LOCK] = updated.doubleTapToLock
+            prefs[Keys.DOUBLE_TAP_ACTION] = updated.doubleTapAction.name
             prefs[Keys.SHOW_NOTIF_DOTS] = updated.showNotificationDots
             prefs[Keys.FOLDER_PREVIEW_STYLE] = updated.folderPreviewStyle.name
             prefs[Keys.APP_ANIM_STYLE] = updated.appAnimationStyle.name
+            prefs[Keys.PAGE_TRANSITION_STYLE] = updated.pageTransitionStyle.name
             prefs[Keys.ANIM_SPEED] = updated.animationSpeed
             prefs[Keys.WALLPAPER_ZOOM_LAUNCH] = updated.wallpaperZoomOnLaunch
             prefs[Keys.WALLPAPER_PARALLAX] = updated.wallpaperParallax
@@ -294,6 +319,7 @@ class LayoutStore(private val context: Context) {
             prefs[Keys.CUSTOM_SWIPE_UP_JSON] = encodeStringMap(updated.customSwipeUpByKey)
             prefs[Keys.CUSTOM_WALLPAPER_PATH] = updated.customWallpaperPath.orEmpty()
             prefs[Keys.USE_CUSTOM_WALLPAPER_BG] = updated.useCustomWallpaperBackground
+            prefs[Keys.DEBUG_CHECKERBOARD] = updated.debugCheckerboard
             prefs[Keys.AI_ENABLED] = updated.aiEnabled
             prefs[Keys.AI_PROVIDER] = updated.aiProvider.name
             prefs[Keys.AI_MODEL] = updated.aiModel.ifBlank { AiQwenPresets.DEFAULT_MODEL_ID }
@@ -304,7 +330,10 @@ class LayoutStore(private val context: Context) {
             prefs[Keys.AI_TRIAL_RESETS_AT] = updated.aiTrialResetsAtMs
             prefs[Keys.AI_CAT_MOOD_AUTO] = updated.aiCatMoodAuto
             prefs[Keys.AI_CAT_SOUND] = updated.aiCatSoundEnabled
-            prefs[Keys.AI_SPEAK_REPLIES] = updated.aiSpeakReplies
+            prefs[Keys.AI_SPEAK_REPLIES] = updated.aiVoiceReplyMode == AiVoiceReplyMode.ALWAYS
+            prefs[Keys.AI_VOICE_STYLE] = updated.aiVoiceStyle.name
+            prefs[Keys.AI_VOICE_REPLY_MODE] = updated.aiVoiceReplyMode.name
+            prefs[Keys.AI_VOICE_SPEED] = updated.aiVoiceSpeed.coerceIn(0.85f, 1.4f)
         }
     }
 
@@ -454,16 +483,19 @@ class LayoutStore(private val context: Context) {
         put("showSuggestedAppsInDrawer", s.showSuggestedAppsInDrawer)
         put("showDrawerCategories", s.showDrawerCategories)
         put("swipeDownAction", s.swipeDownAction.name)
+        put("doubleTapAction", s.doubleTapAction.name)
         put("doubleTapToLock", s.doubleTapToLock)
         put("showNotificationDots", s.showNotificationDots)
         put("folderPreviewStyle", s.folderPreviewStyle.name)
         put("appAnimationStyle", s.appAnimationStyle.name)
+        put("pageTransitionStyle", s.pageTransitionStyle.name)
         put("animationSpeed", s.animationSpeed.toDouble())
         put("wallpaperZoomOnLaunch", s.wallpaperZoomOnLaunch)
         put("wallpaperParallax", s.wallpaperParallax.toDouble())
         put("dimWallpaperInDark", s.dimWallpaperInDark)
         put("hideStatusBar", s.hideStatusBar)
         put("glassWidgets", s.glassWidgets)
+        put("debugCheckerboard", s.debugCheckerboard)
         put("aiEnabled", s.aiEnabled)
         put("aiProvider", s.aiProvider.name)
         put("aiModel", s.aiModel)
@@ -518,16 +550,23 @@ class LayoutStore(private val context: Context) {
                 showSuggestedAppsInDrawer = obj.optBoolean("showSuggestedAppsInDrawer", cur.showSuggestedAppsInDrawer),
                 showDrawerCategories = obj.optBoolean("showDrawerCategories", cur.showDrawerCategories),
                 swipeDownAction = runCatching { SwipeDownAction.valueOf(obj.optString("swipeDownAction")) }.getOrDefault(cur.swipeDownAction),
-                doubleTapToLock = obj.optBoolean("doubleTapToLock", cur.doubleTapToLock),
+                doubleTapAction = runCatching { DoubleTapAction.valueOf(obj.optString("doubleTapAction")) }
+                    .getOrElse {
+                        if (obj.has("doubleTapToLock")) {
+                            if (obj.optBoolean("doubleTapToLock", false)) DoubleTapAction.LOCK_SCREEN else DoubleTapAction.NONE
+                        } else cur.doubleTapAction
+                    },
                 showNotificationDots = obj.optBoolean("showNotificationDots", cur.showNotificationDots),
                 folderPreviewStyle = runCatching { FolderPreviewStyle.valueOf(obj.optString("folderPreviewStyle")) }.getOrDefault(cur.folderPreviewStyle),
                 appAnimationStyle = runCatching { AppAnimationStyle.valueOf(obj.optString("appAnimationStyle")) }.getOrDefault(cur.appAnimationStyle),
+                pageTransitionStyle = runCatching { PageTransitionStyle.valueOf(obj.optString("pageTransitionStyle")) }.getOrDefault(cur.pageTransitionStyle),
                 animationSpeed = obj.optDouble("animationSpeed", cur.animationSpeed.toDouble()).toFloat(),
                 wallpaperZoomOnLaunch = obj.optBoolean("wallpaperZoomOnLaunch", cur.wallpaperZoomOnLaunch),
                 wallpaperParallax = obj.optDouble("wallpaperParallax", cur.wallpaperParallax.toDouble()).toFloat(),
                 dimWallpaperInDark = obj.optBoolean("dimWallpaperInDark", cur.dimWallpaperInDark),
                 hideStatusBar = obj.optBoolean("hideStatusBar", cur.hideStatusBar),
                 glassWidgets = obj.optBoolean("glassWidgets", cur.glassWidgets),
+                debugCheckerboard = obj.optBoolean("debugCheckerboard", cur.debugCheckerboard),
                 aiEnabled = obj.optBoolean("aiEnabled", cur.aiEnabled),
                 aiProvider = runCatching { AiProvider.valueOf(obj.optString("aiProvider")) }.getOrDefault(cur.aiProvider),
                 aiModel = obj.optString("aiModel").takeIf { it.isNotBlank() } ?: cur.aiModel,
@@ -723,6 +762,7 @@ class LayoutStore(private val context: Context) {
                 is HomeItem.FolderItem -> {
                     obj.put("type", "folder")
                     obj.put("title", item.title)
+                    obj.put("isLarge", item.isLarge)
                     val arr = JSONArray()
                     item.appKeys.forEach { arr.put(it) }
                     obj.put("appKeys", arr)
@@ -824,6 +864,7 @@ class LayoutStore(private val context: Context) {
                     }
                     "folder" -> {
                         val title = obj.optString("title", "Папка")
+                        val isLarge = obj.optBoolean("isLarge", false)
                         val fArr = obj.optJSONArray("appKeys")
                         val fKeys = mutableListOf<String>()
                         if (fArr != null) {
@@ -831,7 +872,7 @@ class LayoutStore(private val context: Context) {
                                 fArr.optString(j).takeIf { it.isNotBlank() }?.let { fKeys += it }
                             }
                         }
-                        items += HomeItem.FolderItem(id, page, row, col, title, fKeys)
+                        items += HomeItem.FolderItem(id, page, row, col, title, fKeys, isLarge = isLarge)
                     }
                     "widget" -> {
                         val wType = runCatching {
