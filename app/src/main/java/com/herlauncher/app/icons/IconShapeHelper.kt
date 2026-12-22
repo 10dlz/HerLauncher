@@ -25,6 +25,9 @@ object IconShapeHelper {
         IconShape.PEBBLE -> GenericShape { size, _ ->
             addPath(createPebblePath(size.width, size.height).asComposePath())
         }
+        IconShape.SCALLOPED -> GenericShape { size, _ ->
+            addPath(createScallopedPath(size.width, size.height).asComposePath())
+        }
     }
 
     fun createAndroidPath(shape: IconShape, sizePx: Float): Path {
@@ -47,6 +50,7 @@ object IconShapeHelper {
             }
             IconShape.SQUIRCLE -> createSquirclePath(sizePx, sizePx)
             IconShape.PEBBLE -> createPebblePath(sizePx, sizePx)
+            IconShape.SCALLOPED -> createScallopedPath(sizePx, sizePx)
         }
     }
 
@@ -73,6 +77,24 @@ object IconShapeHelper {
             cubicTo(w * 0.96f, h * 0.86f, w * 0.76f, h * 0.98f, w * 0.46f, h * 0.98f)
             cubicTo(w * 0.16f, h * 0.98f, h * 0.02f, h * 0.78f, h * 0.03f, h * 0.48f)
             cubicTo(w * 0.04f, h * 0.18f, w * 0.22f, h * 0.02f, w * 0.52f, h * 0.02f)
+            close()
+        }
+    }
+
+    private fun createScallopedPath(w: Float, h: Float, petals: Int = 12): Path {
+        val cx = w / 2f
+        val cy = h / 2f
+        val baseR = minOf(w, h) * 0.455f
+        val amp = minOf(w, h) * 0.045f
+        val steps = petals * 12
+        return Path().apply {
+            for (i in 0..steps) {
+                val theta = (i.toFloat() / steps.toFloat()) * (Math.PI.toFloat() * 2f)
+                val r = baseR + amp * kotlin.math.cos(petals * theta)
+                val x = cx + r * kotlin.math.cos(theta)
+                val y = cy + r * kotlin.math.sin(theta)
+                if (i == 0) moveTo(x, y) else lineTo(x, y)
+            }
             close()
         }
     }

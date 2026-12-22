@@ -7,14 +7,9 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.provider.AlarmClock
 import android.provider.CalendarContract
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -52,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -61,7 +56,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.herlauncher.app.data.MediaPlaybackState
 import com.herlauncher.app.data.WeatherState
+import com.herlauncher.app.model.GlassDockSettings
 import com.herlauncher.app.model.HomeHeaderStyle
+import com.herlauncher.app.model.LauncherSettings
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -78,7 +75,12 @@ fun AtAGlanceWidget(
     onSkipNext: () -> Unit = {},
     onOpenPlayer: () -> Unit = {},
     onWallpaperSurface: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    settings: LauncherSettings? = null,
+    isDark: Boolean = false,
+    wallpaperBackdrop: ImageBitmap? = null,
+    blurredBackdrop: ImageBitmap? = null,
+    parallaxOffsetPx: Float = 0f
 ) {
     val context = LocalContext.current
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -86,14 +88,16 @@ fun AtAGlanceWidget(
     LaunchedEffect(Unit) {
         while (true) {
             nowMs = System.currentTimeMillis()
-            delay(15_000L)
+            val millisIntoMinute = nowMs % 60_000L
+            delay((60_000L - millisIntoMinute).coerceAtLeast(1000L))
         }
     }
 
     val locale = remember { Locale("ru") }
     val dateLabel = remember(nowMs / 60_000L) {
-        val raw = SimpleDateFormat("EEEE, d MMM", locale).format(Date(nowMs))
-        raw.replaceFirstChar { if (it.isLowerCase()) it.titlecase(locale) else it.toString() }
+        SimpleDateFormat("EEE, d MMMM", locale)
+            .format(Date(nowMs))
+            .replaceFirstChar { it.titlecase(locale) }
     }
     val timeLabel = remember(nowMs / 60_000L) {
         SimpleDateFormat("HH:mm", locale).format(Date(nowMs))
@@ -101,8 +105,8 @@ fun AtAGlanceWidget(
 
     val nextAlarm = remember(nowMs / 60_000L) {
         runCatching {
-            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val trigger = am.nextAlarmClock?.triggerTime ?: return@runCatching null
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            val trigger = am?.nextAlarmClock?.triggerTime ?: return@runCatching null
             SimpleDateFormat("HH:mm", locale).format(Date(trigger))
         }.getOrNull()
     }
@@ -145,53 +149,77 @@ fun AtAGlanceWidget(
 
     val textColor = if (onWallpaperSurface) Color.White else MaterialTheme.colorScheme.onSurface
     val shadow = if (onWallpaperSurface) {
-        Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 1.5f), 5f)
+        Shadow(Color.Black.copy(alpha = 0.42f), Offset(0f, 1.5f), 6f)
     } else null
     val scheme = MaterialTheme.colorScheme
+    val glass = settings?.glassDock ?: GlassDockSettings()
+    val useCrystal = glass.enabled && (wallpaperBackdrop != null || blurredBackdrop != null)
 
     when (headerStyle) {
         HomeHeaderStyle.COMPACT -> {
             Row(
                 modifier = modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
+                    .padding(horizontal = 18.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = scheme.surfaceContainerHigh.copy(alpha = 0.62f),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable { openCalendar() }
-                ) {
+                val pillInner: @Composable () -> Unit = {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .clickable { openCalendar() }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
                             text = timeLabel,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = scheme.primary
+                            color = if (useCrystal && isDark) Color.White else scheme.primary
                         )
                         Text(
                             text = dateLabel,
                             style = MaterialTheme.typography.labelLarge,
-                            color = scheme.onSurface
+                            color = if (useCrystal && isDark) Color.White.copy(alpha = 0.90f) else scheme.onSurface
                         )
                         if (showWeather && weather != null) {
                             Text(
-                                text = "${weather.tempCelsius}°",
+                                text = "· ${weather.tempCelsius}°",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = scheme.onSurfaceVariant
+                                color = if (useCrystal && isDark) Color.White.copy(alpha = 0.78f) else scheme.onSurfaceVariant
                             )
                         }
                     }
                 }
+
+                if (useCrystal) {
+                    CrystalGlassSurface(
+                        shape = CircleShape,
+                        cornerRadiusDp = 24f,
+                        glass = glass,
+                        isDark = isDark,
+                        backdrop = wallpaperBackdrop,
+                        blurredBackdrop = blurredBackdrop,
+                        tintColor = if (isDark) Color(0xFF10131C) else Color.White,
+                        elevationDp = 6.dp,
+                        parallaxOffsetPx = parallaxOffsetPx
+                    ) { pillInner() }
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = scheme.surfaceContainerHigh.copy(alpha = 0.68f)
+                    ) { pillInner() }
+                }
+
                 if (showMedia && mediaState.isActive) {
                     CompactMediaChip(
                         mediaState = mediaState,
+                        glass = glass,
+                        isDark = isDark,
+                        useCrystal = useCrystal,
+                        wallpaperBackdrop = wallpaperBackdrop,
+                        blurredBackdrop = blurredBackdrop,
+                        parallaxOffsetPx = parallaxOffsetPx,
                         onTogglePlayPause = onTogglePlayPause,
                         onOpenPlayer = onOpenPlayer
                     )
@@ -203,7 +231,8 @@ fun AtAGlanceWidget(
             Column(
                 modifier = modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 22.dp, vertical = 4.dp)
+                    .padding(horizontal = 22.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -213,8 +242,9 @@ fun AtAGlanceWidget(
                     Text(
                         text = timeLabel,
                         style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 44.sp,
+                            fontSize = 46.sp,
                             fontWeight = FontWeight.Medium,
+                            letterSpacing = (-1.4).sp,
                             shadow = shadow
                         ),
                         color = textColor,
@@ -222,6 +252,7 @@ fun AtAGlanceWidget(
                             .clip(RoundedCornerShape(14.dp))
                             .clickable { openAlarms() }
                     )
+
                     Column(
                         horizontalAlignment = Alignment.End,
                         modifier = Modifier
@@ -232,103 +263,97 @@ fun AtAGlanceWidget(
                         Text(
                             text = dateLabel,
                             style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 shadow = shadow
                             ),
                             color = textColor
                         )
                         if (showWeather && weather != null) {
-                            Text(
-                                text = "${weather.tempCelsius}°C · ${weather.description}",
-                                style = MaterialTheme.typography.labelMedium.copy(shadow = shadow),
-                                color = textColor.copy(alpha = 0.88f)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (weather.isClearOrSunny) Icons.Outlined.WbSunny else Icons.Outlined.Cloud,
+                                    contentDescription = null,
+                                    tint = if (weather.isClearOrSunny) Color(0xFFFFD166) else textColor.copy(alpha = 0.88f),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "${weather.tempCelsius}° · ${weather.description}",
+                                    style = MaterialTheme.typography.labelMedium.copy(shadow = shadow),
+                                    color = textColor.copy(alpha = 0.90f)
+                                )
+                            }
                         }
                     }
                 }
 
-                StatusChipsRow(
+                // Single uncluttered editorial inline status + optional slim media pill
+                EditorialStatusRow(
                     weather = null,
                     showWeather = false,
                     nextAlarm = nextAlarm,
                     batteryStatus = batteryStatus,
                     showMedia = showMedia,
                     mediaState = mediaState,
+                    textColor = textColor,
+                    shadow = shadow,
+                    glass = glass,
+                    isDark = isDark,
+                    useCrystal = useCrystal,
+                    wallpaperBackdrop = wallpaperBackdrop,
+                    blurredBackdrop = blurredBackdrop,
+                    parallaxOffsetPx = parallaxOffsetPx,
                     onOpenAlarms = ::openAlarms,
                     onTogglePlayPause = onTogglePlayPause,
-                    onOpenPlayer = onOpenPlayer,
-                    modifier = Modifier.padding(top = 6.dp)
+                    onOpenPlayer = onOpenPlayer
                 )
             }
         }
 
         HomeHeaderStyle.MEDIA_FOCUS -> {
-            Column(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            val cardContent: @Composable () -> Unit = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = dateLabel,
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.Normal,
-                            shadow = shadow
-                        ),
-                        color = textColor,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { openCalendar() }
-                    )
-                    if (showWeather && weather != null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(scheme.surfaceContainerHigh.copy(alpha = 0.62f))
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (weather.isClearOrSunny) Icons.Outlined.WbSunny else Icons.Outlined.Cloud,
-                                contentDescription = null,
-                                tint = scheme.primary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = dateLabel,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (useCrystal && isDark) Color.White else scheme.onSurface,
+                            modifier = Modifier.clickable { openCalendar() }
+                        )
+                        if (showWeather && weather != null) {
                             Text(
-                                text = "${weather.tempCelsius}°C",
+                                text = "${weather.tempCelsius}° · ${weather.description}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = scheme.onSurface
+                                color = if (useCrystal && isDark) Color.White.copy(alpha = 0.82f) else scheme.primary
                             )
                         }
                     }
-                }
 
-                if (showMedia && mediaState.isActive) {
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(22.dp))
-                            .clickable { onOpenPlayer() }
-                    ) {
+                    if (showMedia && mediaState.isActive) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { onOpenPlayer() }
+                                .padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(11.dp))
                                     .background(scheme.primaryContainer),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -337,7 +362,7 @@ fun AtAGlanceWidget(
                                         bitmap = mediaState.artwork,
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(34.dp)
+                                        modifier = Modifier.size(36.dp)
                                     )
                                 } else {
                                     Icon(
@@ -352,7 +377,7 @@ fun AtAGlanceWidget(
                                 Text(
                                     text = mediaState.title,
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = scheme.onSurface,
+                                    color = if (useCrystal && isDark) Color.White else scheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -360,7 +385,7 @@ fun AtAGlanceWidget(
                                     Text(
                                         text = mediaState.artist,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = scheme.onSurfaceVariant,
+                                        color = if (useCrystal && isDark) Color.White.copy(alpha = 0.72f) else scheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -370,7 +395,7 @@ fun AtAGlanceWidget(
                                 Icon(
                                     imageVector = if (mediaState.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                                     contentDescription = null,
-                                    tint = scheme.primary,
+                                    tint = if (useCrystal && isDark) Color.White else scheme.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -378,12 +403,39 @@ fun AtAGlanceWidget(
                                 Icon(
                                     imageVector = Icons.Outlined.SkipNext,
                                     contentDescription = null,
-                                    tint = scheme.onSurface,
+                                    tint = if (useCrystal && isDark) Color.White.copy(alpha = 0.85f) else scheme.onSurface,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
                     }
+                }
+            }
+
+            Box(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 6.dp)
+            ) {
+                if (useCrystal) {
+                    CrystalGlassSurface(
+                        shape = RoundedCornerShape(26.dp),
+                        cornerRadiusDp = 26f,
+                        glass = glass,
+                        isDark = isDark,
+                        backdrop = wallpaperBackdrop,
+                        blurredBackdrop = blurredBackdrop,
+                        tintColor = if (isDark) Color(0xFF10131C) else Color.White,
+                        elevationDp = 8.dp,
+                        parallaxOffsetPx = parallaxOffsetPx,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { cardContent() }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(26.dp),
+                        color = scheme.surfaceContainerHigh.copy(alpha = 0.74f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { cardContent() }
                 }
             }
         }
@@ -392,13 +444,15 @@ fun AtAGlanceWidget(
             Column(
                 modifier = modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 22.dp, vertical = 6.dp)
+                    .padding(horizontal = 22.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = dateLabel,
                     style = MaterialTheme.typography.headlineMedium.copy(
-                        fontSize = 23.sp,
-                        fontWeight = FontWeight.Normal,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = (-0.4).sp,
                         shadow = shadow
                     ),
                     color = textColor,
@@ -408,17 +462,24 @@ fun AtAGlanceWidget(
                         .padding(vertical = 2.dp)
                 )
 
-                StatusChipsRow(
+                EditorialStatusRow(
                     weather = weather,
                     showWeather = showWeather,
                     nextAlarm = nextAlarm,
                     batteryStatus = batteryStatus,
                     showMedia = showMedia,
                     mediaState = mediaState,
+                    textColor = textColor,
+                    shadow = shadow,
+                    glass = glass,
+                    isDark = isDark,
+                    useCrystal = useCrystal,
+                    wallpaperBackdrop = wallpaperBackdrop,
+                    blurredBackdrop = blurredBackdrop,
+                    parallaxOffsetPx = parallaxOffsetPx,
                     onOpenAlarms = ::openAlarms,
                     onTogglePlayPause = onTogglePlayPause,
-                    onOpenPlayer = onOpenPlayer,
-                    modifier = Modifier.padding(top = 4.dp)
+                    onOpenPlayer = onOpenPlayer
                 )
             }
         }
@@ -426,98 +487,113 @@ fun AtAGlanceWidget(
 }
 
 @Composable
-private fun StatusChipsRow(
+private fun EditorialStatusRow(
     weather: WeatherState?,
     showWeather: Boolean,
     nextAlarm: String?,
     batteryStatus: Pair<Int, Boolean>?,
     showMedia: Boolean,
     mediaState: MediaPlaybackState,
+    textColor: Color,
+    shadow: Shadow?,
+    glass: GlassDockSettings,
+    isDark: Boolean,
+    useCrystal: Boolean,
+    wallpaperBackdrop: ImageBitmap?,
+    blurredBackdrop: ImageBitmap?,
+    parallaxOffsetPx: Float,
     onOpenAlarms: () -> Unit,
     onTogglePlayPause: () -> Unit,
-    onOpenPlayer: () -> Unit,
-    modifier: Modifier = Modifier
+    onOpenPlayer: () -> Unit
 ) {
+    val hasInlineInfo = (showWeather && weather != null) ||
+        nextAlarm != null ||
+        (batteryStatus != null && batteryStatus.second && batteryStatus.first >= 0)
+    val hasMedia = showMedia && mediaState.isActive
+    if (!hasInlineInfo && !hasMedia) return
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier.horizontalScroll(rememberScrollState())
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        AnimatedVisibility(visible = showWeather && weather != null, enter = fadeIn(), exit = fadeOut()) {
-            weather?.let { w ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.58f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Icon(
-                        imageVector = if (w.isClearOrSunny) Icons.Outlined.WbSunny else Icons.Outlined.Cloud,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = "${w.tempCelsius}°C · ${w.description}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+        if (hasInlineInfo) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f, fill = false)
+            ) {
+                if (showWeather && weather != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (weather.isClearOrSunny) Icons.Outlined.WbSunny else Icons.Outlined.Cloud,
+                            contentDescription = null,
+                            tint = if (weather.isClearOrSunny) Color(0xFFFFD166) else textColor.copy(alpha = 0.9f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "${weather.tempCelsius}°C · ${weather.description}",
+                            style = MaterialTheme.typography.labelLarge.copy(shadow = shadow),
+                            color = textColor.copy(alpha = 0.92f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (nextAlarm != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onOpenAlarms)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Alarm,
+                            contentDescription = null,
+                            tint = textColor.copy(alpha = 0.85f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = nextAlarm,
+                            style = MaterialTheme.typography.labelMedium.copy(shadow = shadow),
+                            color = textColor.copy(alpha = 0.86f)
+                        )
+                    }
+                }
+                if (batteryStatus != null && batteryStatus.second && batteryStatus.first >= 0) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.BatteryChargingFull,
+                            contentDescription = null,
+                            tint = Color(0xFF7CE7AC),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "${batteryStatus.first}%",
+                            style = MaterialTheme.typography.labelMedium.copy(shadow = shadow),
+                            color = Color(0xFF9DF2C2)
+                        )
+                    }
                 }
             }
         }
 
-        if (nextAlarm != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.58f))
-                    .clickable { onOpenAlarms() }
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Alarm,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = nextAlarm,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-        }
-
-        if (batteryStatus != null && batteryStatus.second && batteryStatus.first >= 0) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.BatteryChargingFull,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(
-                    text = "${batteryStatus.first}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
-        }
-
-        if (showMedia && mediaState.isActive) {
+        if (hasMedia) {
             CompactMediaChip(
                 mediaState = mediaState,
+                glass = glass,
+                isDark = isDark,
+                useCrystal = useCrystal,
+                wallpaperBackdrop = wallpaperBackdrop,
+                blurredBackdrop = blurredBackdrop,
+                parallaxOffsetPx = parallaxOffsetPx,
                 onTogglePlayPause = onTogglePlayPause,
                 onOpenPlayer = onOpenPlayer
             )
@@ -528,34 +604,59 @@ private fun StatusChipsRow(
 @Composable
 private fun CompactMediaChip(
     mediaState: MediaPlaybackState,
+    glass: GlassDockSettings,
+    isDark: Boolean,
+    useCrystal: Boolean,
+    wallpaperBackdrop: ImageBitmap?,
+    blurredBackdrop: ImageBitmap?,
+    parallaxOffsetPx: Float,
     onTogglePlayPause: () -> Unit,
     onOpenPlayer: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(scheme.primaryContainer.copy(alpha = 0.88f))
-            .clickable { onOpenPlayer() }
-            .padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
-    ) {
-        Icon(
-            imageVector = if (mediaState.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-            contentDescription = null,
-            tint = scheme.onPrimaryContainer,
+    val inner: @Composable () -> Unit = {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .size(16.dp)
-                .clip(CircleShape)
-                .clickable { onTogglePlayPause() }
-        )
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(
-            text = mediaState.title.take(20),
-            style = MaterialTheme.typography.labelMedium,
-            color = scheme.onPrimaryContainer,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+                .clickable { onOpenPlayer() }
+                .padding(start = 9.dp, end = 10.dp, top = 5.dp, bottom = 5.dp)
+        ) {
+            Icon(
+                imageVector = if (mediaState.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                contentDescription = null,
+                tint = if (useCrystal && isDark) Color.White else scheme.primary,
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .clickable { onTogglePlayPause() }
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = mediaState.title.take(18),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                color = if (useCrystal && isDark) Color.White else scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+
+    if (useCrystal) {
+        CrystalGlassSurface(
+            shape = CircleShape,
+            cornerRadiusDp = 18f,
+            glass = glass,
+            isDark = isDark,
+            backdrop = wallpaperBackdrop,
+            blurredBackdrop = blurredBackdrop,
+            tintColor = if (isDark) Color(0xFF121622) else Color.White,
+            elevationDp = 4.dp,
+            parallaxOffsetPx = parallaxOffsetPx
+        ) { inner() }
+    } else {
+        Surface(
+            shape = CircleShape,
+            color = scheme.primaryContainer.copy(alpha = 0.88f)
+        ) { inner() }
     }
 }

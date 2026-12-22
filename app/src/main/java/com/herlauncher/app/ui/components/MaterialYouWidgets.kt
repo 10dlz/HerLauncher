@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.herlauncher.app.model.BuiltInWidgetType
+import com.herlauncher.app.model.GlassDockSettings
 import com.herlauncher.app.model.HomeItem
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -89,7 +91,11 @@ fun MaterialYouWidgetCard(
     onDragEnd: () -> Unit = {},
     onDragCancel: () -> Unit = {},
     onUpdateNote: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    glassSettings: GlassDockSettings = GlassDockSettings(),
+    wallpaperBackdrop: ImageBitmap? = null,
+    blurredBackdrop: ImageBitmap? = null,
+    parallaxOffsetPx: Float = 0f
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -113,75 +119,100 @@ fun MaterialYouWidgetCard(
         )
     )
 
-    Surface(
-        modifier = modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                alpha = if (isHiddenForDrag) 0f else 1f
-            }
-            .onGloballyPositioned { boxBounds[0] = it.boundsInWindow() }
-            .clip(RoundedCornerShape(28.dp))
-            .then(
-                if (useGlassSurface) Modifier.border(1.dp, glassRim, RoundedCornerShape(28.dp))
-                else Modifier
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null
-            ) {
-                when (widget.widgetType) {
-                    BuiltInWidgetType.CLOCK_DIGITAL,
-                    BuiltInWidgetType.CLOCK_ANALOG -> {
-                        runCatching {
-                            context.startActivity(
-                                Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        }
+    val cardModifier = modifier
+        .fillMaxSize()
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            alpha = if (isHiddenForDrag) 0f else 1f
+        }
+        .onGloballyPositioned { boxBounds[0] = it.boundsInWindow() }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null
+        ) {
+            when (widget.widgetType) {
+                BuiltInWidgetType.CLOCK_DIGITAL,
+                BuiltInWidgetType.CLOCK_ANALOG -> {
+                    runCatching {
+                        context.startActivity(
+                            Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
                     }
-                    BuiltInWidgetType.CALENDAR_COMPACT -> {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_MAIN)
-                                    .addCategory(Intent.CATEGORY_APP_CALENDAR)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        }
-                    }
-                    BuiltInWidgetType.QUICK_NOTE -> showNoteEditor = true
-                    BuiltInWidgetType.BATTERY_DEVICE -> Unit
                 }
+                BuiltInWidgetType.CALENDAR_COMPACT -> {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_MAIN)
+                                .addCategory(Intent.CATEGORY_APP_CALENDAR)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                }
+                BuiltInWidgetType.QUICK_NOTE -> showNoteEditor = true
+                BuiltInWidgetType.BATTERY_DEVICE -> Unit
             }
-            .pointerInput(widget.id) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { localOffset ->
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        val origin = boxBounds[0]?.topLeft ?: Offset.Zero
-                        onDragStart(origin + localOffset)
-                    },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        onDrag(dragAmount)
-                    },
-                    onDragEnd = onDragEnd,
-                    onDragCancel = onDragCancel
-                )
-            },
-        shape = RoundedCornerShape(28.dp),
-        color = when (widget.widgetType) {
-            BuiltInWidgetType.CLOCK_ANALOG -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = glassAlpha)
-            BuiltInWidgetType.QUICK_NOTE -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = glassAlpha)
-            else -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = glassAlpha)
-        },
-        tonalElevation = if (useGlassSurface) 0.dp else 3.dp
-    ) {
+        }
+        .pointerInput(widget.id) {
+            detectDragGesturesAfterLongPress(
+                onDragStart = { localOffset ->
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    val origin = boxBounds[0]?.topLeft ?: Offset.Zero
+                    onDragStart(origin + localOffset)
+                },
+                onDrag = { change, dragAmount ->
+                    change.consume()
+                    onDrag(dragAmount)
+                },
+                onDragEnd = onDragEnd,
+                onDragCancel = onDragCancel
+            )
+        }
+
+    val widgetTintColor = when (widget.widgetType) {
+        BuiltInWidgetType.CLOCK_ANALOG -> MaterialTheme.colorScheme.primaryContainer
+        BuiltInWidgetType.QUICK_NOTE -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
+    }
+
+    val widgetContent: @Composable () -> Unit = {
         when (widget.widgetType) {
             BuiltInWidgetType.CLOCK_DIGITAL -> DigitalPixelClockContent()
             BuiltInWidgetType.CLOCK_ANALOG -> AnalogScallopedClockContent()
             BuiltInWidgetType.CALENDAR_COMPACT -> CompactCalendarContent()
             BuiltInWidgetType.BATTERY_DEVICE -> BatteryWidgetContent()
             BuiltInWidgetType.QUICK_NOTE -> QuickNoteContent(widget.noteText)
+        }
+    }
+
+    if (useGlassSurface && glassSettings.enabled && (wallpaperBackdrop != null || blurredBackdrop != null)) {
+        CrystalGlassSurface(
+            shape = RoundedCornerShape(28.dp),
+            cornerRadiusDp = 28f,
+            glass = glassSettings,
+            isDark = isDark,
+            backdrop = wallpaperBackdrop,
+            blurredBackdrop = blurredBackdrop,
+            tintColor = widgetTintColor,
+            elevationDp = 8.dp,
+            parallaxOffsetPx = parallaxOffsetPx,
+            modifier = cardModifier
+        ) {
+            widgetContent()
+        }
+    } else {
+        Surface(
+            modifier = cardModifier
+                .clip(RoundedCornerShape(28.dp))
+                .then(
+                    if (useGlassSurface) Modifier.border(1.dp, glassRim, RoundedCornerShape(28.dp))
+                    else Modifier
+                ),
+            shape = RoundedCornerShape(28.dp),
+            color = widgetTintColor.copy(alpha = glassAlpha),
+            tonalElevation = if (useGlassSurface) 0.dp else 3.dp
+        ) {
+            widgetContent()
         }
     }
 

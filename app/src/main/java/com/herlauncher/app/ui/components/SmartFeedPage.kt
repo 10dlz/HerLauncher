@@ -67,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -115,7 +116,10 @@ fun SmartFeedPage(
     onLaunchApp: (AppInfo, View, Rect?) -> Unit,
     onOpenStyle: () -> Unit,
     onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    wallpaperBackdrop: ImageBitmap? = null,
+    blurredBackdrop: ImageBitmap? = null,
+    parallaxOffsetPx: Float = 0f
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -251,17 +255,24 @@ fun SmartFeedPage(
             }
         }
 
+        val useCrystal = settings.glassWidgets && settings.glassDock.enabled && (wallpaperBackdrop != null || blurredBackdrop != null)
+
         // Flagship Media Player Card
         if (settings.smartFeedShowMedia) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(cardBg)
-                    .border(1.dp, cardRim, RoundedCornerShape(28.dp))
-                    .clickable(enabled = mediaState.isActive) { onOpenPlayerApp() }
-                    .padding(16.dp)
+            SmartFeedGlassCard(
+                useCrystal = useCrystal,
+                glass = settings.glassDock,
+                isDark = isDark,
+                wallpaperBackdrop = wallpaperBackdrop,
+                blurredBackdrop = blurredBackdrop,
+                parallaxOffsetPx = parallaxOffsetPx,
+                tintColor = cardBg,
+                fallbackBg = cardBg,
+                cardRim = cardRim,
+                cornerRadiusDp = 28.dp,
+                modifier = Modifier.clickable(enabled = mediaState.isActive) { onOpenPlayerApp() }
             ) {
+                Box(modifier = Modifier.padding(16.dp)) {
                 when {
                     !mediaState.hasListenerPermission -> {
                         Row(
@@ -407,6 +418,7 @@ fun SmartFeedPage(
                     }
                 }
             }
+            }
         }
 
         // Quick Controls + Device Telemetry Bento
@@ -453,14 +465,19 @@ fun SmartFeedPage(
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(cardBg)
-                    .border(1.dp, cardRim, RoundedCornerShape(24.dp))
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            SmartFeedGlassCard(
+                useCrystal = useCrystal,
+                glass = settings.glassDock,
+                isDark = isDark,
+                wallpaperBackdrop = wallpaperBackdrop,
+                blurredBackdrop = blurredBackdrop,
+                parallaxOffsetPx = parallaxOffsetPx,
+                tintColor = cardBg,
+                fallbackBg = cardBg,
+                cardRim = cardRim,
+                cornerRadiusDp = 24.dp
             ) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -483,18 +500,24 @@ fun SmartFeedPage(
                     )
                 }
             }
+            }
         }
 
         // Frequent Apps Card
         if (topFrequentApps.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(cardBg)
-                    .border(1.dp, cardRim, RoundedCornerShape(28.dp))
-                    .padding(horizontal = 14.dp, vertical = 14.dp)
+            SmartFeedGlassCard(
+                useCrystal = useCrystal,
+                glass = settings.glassDock,
+                isDark = isDark,
+                wallpaperBackdrop = wallpaperBackdrop,
+                blurredBackdrop = blurredBackdrop,
+                parallaxOffsetPx = parallaxOffsetPx,
+                tintColor = cardBg,
+                fallbackBg = cardBg,
+                cardRim = cardRim,
+                cornerRadiusDp = 28.dp
             ) {
+                Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly
@@ -515,19 +538,25 @@ fun SmartFeedPage(
                     }
                 }
             }
+            }
         }
 
         // Quick Note Card
         if (settings.smartFeedShowNote) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(scheme.secondaryContainer.copy(alpha = if (settings.glassWidgets) 0.80f else 0.94f))
-                    .border(1.dp, cardRim, RoundedCornerShape(26.dp))
-                    .clickable { showNoteSheet = true }
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            SmartFeedGlassCard(
+                useCrystal = useCrystal,
+                glass = settings.glassDock,
+                isDark = isDark,
+                wallpaperBackdrop = wallpaperBackdrop,
+                blurredBackdrop = blurredBackdrop,
+                parallaxOffsetPx = parallaxOffsetPx,
+                tintColor = scheme.secondaryContainer,
+                fallbackBg = scheme.secondaryContainer.copy(alpha = if (settings.glassWidgets) 0.80f else 0.94f),
+                cardRim = cardRim,
+                cornerRadiusDp = 26.dp,
+                modifier = Modifier.clickable { showNoteSheet = true }
             ) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -548,6 +577,7 @@ fun SmartFeedPage(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
             }
         }
 
@@ -589,6 +619,53 @@ fun SmartFeedPage(
                     Text("Сохранить")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SmartFeedGlassCard(
+    useCrystal: Boolean,
+    glass: com.herlauncher.app.model.GlassDockSettings,
+    isDark: Boolean,
+    wallpaperBackdrop: ImageBitmap?,
+    blurredBackdrop: ImageBitmap?,
+    parallaxOffsetPx: Float,
+    tintColor: Color,
+    fallbackBg: Color,
+    cardRim: Brush,
+    cornerRadiusDp: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val shape = RoundedCornerShape(cornerRadiusDp)
+    if (useCrystal) {
+        CrystalGlassSurface(
+            shape = shape,
+            cornerRadiusDp = cornerRadiusDp.value,
+            glass = glass,
+            isDark = isDark,
+            backdrop = wallpaperBackdrop,
+            blurredBackdrop = blurredBackdrop,
+            tintColor = tintColor,
+            elevationDp = 8.dp,
+            parallaxOffsetPx = parallaxOffsetPx,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(modifier)
+        ) {
+            content()
+        }
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(fallbackBg)
+                .border(1.dp, cardRim, shape)
+                .then(modifier)
+        ) {
+            content()
         }
     }
 }

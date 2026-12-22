@@ -7,6 +7,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,7 +22,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -28,9 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,12 +58,14 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.herlauncher.app.R
 import com.herlauncher.app.icons.IconEngine
 import com.herlauncher.app.icons.IconShapeHelper
 import com.herlauncher.app.model.AppInfo
+import com.herlauncher.app.model.GlassDockSettings
 import com.herlauncher.app.model.GlassStyle
 import com.herlauncher.app.model.HomeItem
 import com.herlauncher.app.model.LauncherSettings
@@ -97,14 +100,16 @@ fun GlassBottomDock(
     onOpenSearch: () -> Unit,
     onVoiceSearch: () -> Unit,
     onOpenAiAssistant: () -> Unit = {},
-    onOpenStyle: () -> Unit,
-    onOpenSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    onOpenStyle: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    wallpaperBackdrop: ImageBitmap? = null,
+    parallaxOffsetPx: Float = 0f
 ) {
     val glass = settings.glassDock
     val isLiquid = glass.enabled && glass.style == GlassStyle.LIQUID
     val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(glass.cornerRadiusDp.dp)
+    val dockShape = RoundedCornerShape(glass.cornerRadiusDp.dp)
     val slotCount = maxOf(
         dockEntries.size,
         if (hoveredDockSlot != null) (dockEntries.size + 1).coerceAtMost(5) else dockEntries.size
@@ -129,108 +134,41 @@ fun GlassBottomDock(
         label = "dock_liquid_lens"
     )
 
-    val containerModifier = if (glass.enabled) {
-        val rimBrush = if (isLiquid) {
-            Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = if (isDark) 0.42f else 0.88f),
-                    Color(0xFF38BDF8).copy(alpha = 0.24f * glass.refractionStrength),
-                    Color(0xFFF59E0B).copy(alpha = 0.22f * glass.refractionStrength),
-                    Color.White.copy(alpha = if (isDark) 0.16f else 0.42f)
-                )
-            )
-        } else {
-            Brush.verticalGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = if (isDark) 0.30f else 0.72f),
-                    scheme.primary.copy(alpha = 0.24f),
-                    scheme.outlineVariant.copy(alpha = 0.14f)
-                )
-            )
-        }
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .shadow(
-                elevation = if (isLiquid) 12.dp else 8.dp,
-                shape = shape,
-                ambientColor = scheme.primary.copy(alpha = 0.22f),
-                spotColor = Color.Black.copy(alpha = 0.24f)
-            )
-            .clip(shape)
-            .then(
-                if (glass.borderGlow) Modifier.border(
-                    width = if (isLiquid) 1.25.dp else 1.dp,
-                    brush = rimBrush,
-                    shape = shape
-                ) else Modifier
-            )
+    val effectiveBackdrop = wallpaperBackdrop ?: blurredBackdrop
+    val dockTint = if (isDark) {
+        Color(0xFF10131C)
     } else {
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+        Color.White
     }
 
-    Box(modifier = modifier.then(containerModifier)) {
-        if (glass.enabled) {
-            if (blurredBackdrop != null) {
-                Image(
-                    bitmap = blurredBackdrop,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alignment = Alignment.BottomCenter,
-                    modifier = Modifier.matchParentSize()
-                )
-            }
-
-            val baseAlpha = if (isLiquid) (glass.opacity * 0.85f).coerceIn(0.14f, 0.78f) else glass.opacity.coerceIn(0.15f, 0.86f)
-            val frostTop = if (isDark) {
-                scheme.surfaceContainerHigh.copy(alpha = (baseAlpha + 0.08f).coerceIn(0.14f, 0.86f))
-            } else {
-                scheme.surfaceContainerLowest.copy(alpha = (baseAlpha + 0.12f).coerceIn(0.16f, 0.88f))
-            }
-            val frostTint = scheme.primaryContainer.copy(alpha = (glass.tintStrength * 0.45f).coerceIn(0.05f, 0.42f))
-            val frostBottom = scheme.surfaceContainer.copy(alpha = baseAlpha)
-
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(Brush.linearGradient(colors = listOf(frostTop, frostTint, frostBottom)))
-            )
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = if (isLiquid) (if (isDark) 0.18f else 0.42f) else (if (isDark) 0.10f else 0.26f)),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = if (isDark) 0.16f else 0.04f)
-                            )
-                        )
-                    )
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Floating Clean Crystal Search Capsule + Metaball Котик HerMax Orb (zero gear/palette clutter)
+        AnimatedVisibility(
+            visible = settings.showSearchInDock,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            CrystalSearchWithCatRow(
+                isDark = isDark,
+                glass = glass,
+                showAiButton = settings.aiEnabled,
+                backdrop = effectiveBackdrop,
+                blurredBackdrop = blurredBackdrop,
+                parallaxOffsetPx = parallaxOffsetPx,
+                onOpenSearch = onOpenSearch,
+                onVoiceSearch = onVoiceSearch,
+                onOpenAiAssistant = onOpenAiAssistant
             )
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(34.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (glass.enabled) scheme.onSurface.copy(alpha = 0.25f)
-                        else Color.White.copy(alpha = 0.45f)
-                    )
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
+        // Apple-grade Crystal Liquid Glass Dock Capsule (icons only, zero drag-handle slop)
+        val dockRowContent: @Composable () -> Unit = {
             val slotW = (dockRowSize.width.toFloat() / slotCount.coerceAtLeast(1)).coerceAtLeast(1f)
             val lensCenter = Offset(
                 x = (lensSlotPos.value.coerceIn(0f, (slotCount - 1).toFloat()) + 0.5f) * slotW,
@@ -241,6 +179,7 @@ fun GlassBottomDock(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 9.dp)
                     .onSizeChanged { dockRowSize = it }
                     .onGloballyPositioned { onDockRowPositioned(it.boundsInWindow()) }
             ) {
@@ -253,7 +192,8 @@ fun GlassBottomDock(
                             lensHalfSize = Size(lensSizePx * 0.56f, lensSizePx * 0.52f),
                             activeAmount = lensInflate,
                             refractionStrength = glass.refractionStrength,
-                            isDark = isDark
+                            isDark = isDark,
+                            chromaticDispersion = glass.chromaticDispersion
                         ),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
@@ -318,7 +258,9 @@ fun GlassBottomDock(
                                         onDragStart = { offset -> onDockDragStartFolder(index, entry.folder, offset) },
                                         onDrag = onDockDrag,
                                         onDragEnd = onDockDragEnd,
-                                        onDragCancel = onDockDragCancel
+                                        onDragCancel = onDockDragCancel,
+                                        wallpaperBackdrop = effectiveBackdrop,
+                                        blurredBackdrop = blurredBackdrop
                                     )
                                 }
                                 null -> Unit
@@ -339,133 +281,237 @@ fun GlassBottomDock(
                     )
                 }
             }
+        }
 
-            AnimatedVisibility(visible = settings.showSearchInDock) {
-                Column {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    PixelSearchPill(
-                        isDark = isDark,
-                        isGlass = glass.enabled,
-                        isLiquid = isLiquid,
-                        showAiButton = settings.aiEnabled,
-                        onOpenSearch = onOpenSearch,
-                        onVoiceSearch = onVoiceSearch,
-                        onOpenAiAssistant = onOpenAiAssistant,
-                        onOpenStyle = onOpenStyle,
-                        onOpenSettings = onOpenSettings
-                    )
-                }
+        if (glass.enabled) {
+            CrystalGlassSurface(
+                shape = dockShape,
+                cornerRadiusDp = glass.cornerRadiusDp,
+                glass = glass,
+                isDark = isDark,
+                backdrop = effectiveBackdrop,
+                blurredBackdrop = blurredBackdrop,
+                tintColor = dockTint,
+                elevationDp = if (isLiquid) 14.dp else 9.dp,
+                parallaxOffsetPx = parallaxOffsetPx,
+                enableTouchRefraction = true,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                dockRowContent()
+            }
+        } else {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                dockRowContent()
             }
         }
     }
 }
 
 @Composable
-private fun PixelSearchPill(
+private fun CrystalSearchWithCatRow(
     isDark: Boolean,
-    isGlass: Boolean,
-    isLiquid: Boolean,
+    glass: GlassDockSettings,
     showAiButton: Boolean,
+    backdrop: ImageBitmap?,
+    blurredBackdrop: ImageBitmap?,
+    parallaxOffsetPx: Float,
     onOpenSearch: () -> Unit,
     onVoiceSearch: () -> Unit,
-    onOpenAiAssistant: () -> Unit,
-    onOpenStyle: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenAiAssistant: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.97f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
-        label = "pill_scale"
+    val searchInteraction = remember { MutableInteractionSource() }
+    val searchPressed by searchInteraction.collectIsPressedAsState()
+    val catInteraction = remember { MutableInteractionSource() }
+    val catPressed by catInteraction.collectIsPressedAsState()
+
+    val searchScale by animateFloatAsState(
+        targetValue = if (searchPressed) 0.975f else 1f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium),
+        label = "search_pill_scale"
+    )
+    val catScale by animateFloatAsState(
+        targetValue = if (catPressed) 0.91f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium),
+        label = "cat_orb_scale"
     )
 
-    val pillBg = when {
-        isLiquid -> if (isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.56f)
-        isGlass -> if (isDark) scheme.surfaceContainerLowest.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.62f)
-        else -> scheme.surfaceContainerHigh.copy(alpha = 0.92f)
-    }
+    // Smooth-min liquid bridge blooms gently when pressing Search or Котик HerMax
+    val mergeStrengthPx by animateFloatAsState(
+        targetValue = if ((searchPressed || catPressed) && glass.enabled && glass.style == GlassStyle.LIQUID) 28f else 0f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium),
+        label = "metaball_bridge_k"
+    )
 
-    Row(
+    var rowBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    var pillBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    var orbBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+
+    val pillTint = if (isDark) Color(0xFF10131C) else Color.White
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(46.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(CircleShape)
-            .background(pillBg)
-            .border(
-                width = 1.dp,
-                color = if (isLiquid) Color.White.copy(alpha = if (isDark) 0.24f else 0.72f)
-                else scheme.outlineVariant.copy(alpha = if (isDark) 0.22f else 0.45f),
-                shape = CircleShape
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onOpenSearch
-            )
-            .padding(start = 16.dp, end = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .onGloballyPositioned { rowBounds = it.boundsInWindow() }
     ) {
-        Icon(
-            imageVector = Icons.Outlined.Search,
-            contentDescription = "Поиск",
-            tint = scheme.primary,
-            modifier = Modifier.size(21.dp)
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = "Поиск",
-            style = MaterialTheme.typography.bodyMedium,
-            color = scheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f)
-        )
-        if (showAiButton) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(scheme.primary.copy(alpha = 0.16f))
-                    .border(1.dp, scheme.primary.copy(alpha = 0.35f), CircleShape)
-                    .clickable(onClick = onOpenAiAssistant),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.cat_hermax_main),
-                    contentDescription = "Котик HerMax ИИ",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(26.dp)
-                )
+        if (showAiButton && mergeStrengthPx > 1f) {
+            LiquidMetaballBridgeBackdrop(
+                pillBounds = pillBounds,
+                orbBounds = orbBounds,
+                mergeAmountPx = mergeStrengthPx,
+                glass = glass,
+                isDark = isDark,
+                backdrop = backdrop,
+                containerBounds = rowBounds,
+                parallaxOffsetPx = parallaxOffsetPx,
+                modifier = Modifier.matchParentSize()
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val pillModifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .onGloballyPositioned { pillBounds = it.boundsInWindow() }
+                .graphicsLayer {
+                    scaleX = searchScale
+                    scaleY = searchScale
+                }
+
+            val pillContent: @Composable () -> Unit = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clickable(
+                            interactionSource = searchInteraction,
+                            indication = null,
+                            onClick = onOpenSearch
+                        )
+                        .padding(start = 16.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = "Поиск",
+                        tint = if (isDark) Color.White.copy(alpha = 0.88f) else scheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Поиск",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = if (isDark) Color.White.copy(alpha = 0.80f) else scheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onVoiceSearch, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            imageVector = Icons.Outlined.Mic,
+                            contentDescription = if (showAiButton) "Голосовой запрос ИИ" else "Голосовой поиск",
+                            tint = if (isDark) Color.White.copy(alpha = 0.86f) else scheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
             }
-            Spacer(modifier = Modifier.width(2.dp))
-        }
-        IconButton(onClick = onVoiceSearch, modifier = Modifier.size(36.dp)) {
-            Icon(
-                imageVector = Icons.Outlined.Mic,
-                contentDescription = if (showAiButton) "Голосовой вопрос Котику HerMax" else "Голосовой поиск",
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp)
-            )
-        }
-        IconButton(onClick = onOpenStyle, modifier = Modifier.size(36.dp)) {
-            Icon(
-                imageVector = Icons.Outlined.Palette,
-                contentDescription = "Обои и стиль",
-                tint = scheme.primary,
-                modifier = Modifier.size(19.dp)
-            )
-        }
-        IconButton(onClick = onOpenSettings, modifier = Modifier.size(36.dp)) {
-            Icon(
-                imageVector = Icons.Outlined.Settings,
-                contentDescription = "Настройки",
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(19.dp)
-            )
+
+            if (glass.enabled) {
+                CrystalGlassSurface(
+                    shape = CircleShape,
+                    cornerRadiusDp = 24f,
+                    glass = glass.copy(opacity = (glass.opacity * 0.92f).coerceIn(0.14f, 0.55f)),
+                    isDark = isDark,
+                    backdrop = backdrop,
+                    blurredBackdrop = blurredBackdrop,
+                    tintColor = pillTint,
+                    elevationDp = 8.dp,
+                    parallaxOffsetPx = parallaxOffsetPx,
+                    modifier = pillModifier
+                ) {
+                    pillContent()
+                }
+            } else {
+                Row(
+                    modifier = pillModifier
+                        .shadow(4.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(scheme.surfaceContainerHigh.copy(alpha = 0.92f))
+                        .border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), CircleShape),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    pillContent()
+                }
+            }
+
+            if (showAiButton) {
+                val orbModifier = Modifier
+                    .size(48.dp)
+                    .onGloballyPositioned { orbBounds = it.boundsInWindow() }
+                    .graphicsLayer {
+                        scaleX = catScale
+                        scaleY = catScale
+                    }
+
+                val catInner: @Composable () -> Unit = {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(
+                                        scheme.primary.copy(alpha = 0.24f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                            .clickable(
+                                interactionSource = catInteraction,
+                                indication = null,
+                                onClick = onOpenAiAssistant
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.cat_hermax_main),
+                            contentDescription = "Котик HerMax ИИ",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                        )
+                    }
+                }
+
+                if (glass.enabled) {
+                    CrystalGlassSurface(
+                        shape = CircleShape,
+                        cornerRadiusDp = 24f,
+                        glass = glass,
+                        isDark = isDark,
+                        backdrop = backdrop,
+                        blurredBackdrop = blurredBackdrop,
+                        tintColor = scheme.primaryContainer.copy(alpha = 0.35f),
+                        elevationDp = 10.dp,
+                        parallaxOffsetPx = parallaxOffsetPx,
+                        modifier = orbModifier
+                    ) {
+                        catInner()
+                    }
+                } else {
+                    Box(
+                        modifier = orbModifier
+                            .shadow(6.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(scheme.primaryContainer)
+                    ) {
+                        catInner()
+                    }
+                }
+            }
         }
     }
 }

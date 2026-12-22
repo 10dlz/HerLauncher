@@ -103,6 +103,8 @@ class LayoutStore(private val context: Context) {
         val GLASS_BORDER_GLOW = booleanPreferencesKey("glass_border_glow")
         val GLASS_TINT = floatPreferencesKey("glass_tint")
         val GLASS_REFRACTION = floatPreferencesKey("glass_refraction")
+        val GLASS_TWO_GLASS = booleanPreferencesKey("glass_two_glass")
+        val GLASS_CHROMATIC = floatPreferencesKey("glass_chromatic")
         val HIDDEN_APPS = stringSetPreferencesKey("hidden_apps")
         val CUSTOM_LABELS_JSON = stringPreferencesKey("custom_labels_json")
         val CUSTOM_ICONS_JSON = stringPreferencesKey("custom_icons_json")
@@ -193,12 +195,14 @@ class LayoutStore(private val context: Context) {
                 enabled = prefs[Keys.GLASS_ENABLED] ?: true,
                 style = prefs[Keys.GLASS_STYLE]?.let { runCatching { GlassStyle.valueOf(it) }.getOrNull() }
                     ?: GlassStyle.LIQUID,
-                opacity = prefs[Keys.GLASS_OPACITY] ?: 0.42f,
-                blurRadiusDp = prefs[Keys.GLASS_BLUR] ?: 22f,
-                cornerRadiusDp = prefs[Keys.GLASS_CORNER] ?: 28f,
+                opacity = prefs[Keys.GLASS_OPACITY] ?: 0.24f,
+                blurRadiusDp = prefs[Keys.GLASS_BLUR] ?: 16f,
+                cornerRadiusDp = prefs[Keys.GLASS_CORNER] ?: 30f,
                 borderGlow = prefs[Keys.GLASS_BORDER_GLOW] ?: true,
-                tintStrength = prefs[Keys.GLASS_TINT] ?: 0.35f,
-                refractionStrength = prefs[Keys.GLASS_REFRACTION] ?: 0.72f
+                tintStrength = prefs[Keys.GLASS_TINT] ?: 0.16f,
+                refractionStrength = prefs[Keys.GLASS_REFRACTION] ?: 0.85f,
+                twoGlassEnabled = prefs[Keys.GLASS_TWO_GLASS] ?: true,
+                chromaticDispersion = prefs[Keys.GLASS_CHROMATIC] ?: 0.85f
             ),
             hiddenAppKeys = prefs[Keys.HIDDEN_APPS] ?: emptySet(),
             customLabels = decodeStringMap(prefs[Keys.CUSTOM_LABELS_JSON]),
@@ -282,6 +286,8 @@ class LayoutStore(private val context: Context) {
             prefs[Keys.GLASS_BORDER_GLOW] = updated.glassDock.borderGlow
             prefs[Keys.GLASS_TINT] = updated.glassDock.tintStrength
             prefs[Keys.GLASS_REFRACTION] = updated.glassDock.refractionStrength
+            prefs[Keys.GLASS_TWO_GLASS] = updated.glassDock.twoGlassEnabled
+            prefs[Keys.GLASS_CHROMATIC] = updated.glassDock.chromaticDispersion
             prefs[Keys.HIDDEN_APPS] = updated.hiddenAppKeys
             prefs[Keys.CUSTOM_LABELS_JSON] = encodeStringMap(updated.customLabels)
             prefs[Keys.CUSTOM_ICONS_JSON] = encodeStringMap(updated.customIconUriByKey)
@@ -474,6 +480,8 @@ class LayoutStore(private val context: Context) {
             put("borderGlow", s.glassDock.borderGlow)
             put("tintStrength", s.glassDock.tintStrength.toDouble())
             put("refractionStrength", s.glassDock.refractionStrength.toDouble())
+            put("twoGlassEnabled", s.glassDock.twoGlassEnabled)
+            put("chromaticDispersion", s.glassDock.chromaticDispersion.toDouble())
         })
     }
 
@@ -535,7 +543,9 @@ class LayoutStore(private val context: Context) {
                     cornerRadiusDp = g.optDouble("cornerRadiusDp", cur.glassDock.cornerRadiusDp.toDouble()).toFloat(),
                     borderGlow = g.optBoolean("borderGlow", cur.glassDock.borderGlow),
                     tintStrength = g.optDouble("tintStrength", cur.glassDock.tintStrength.toDouble()).toFloat(),
-                    refractionStrength = g.optDouble("refractionStrength", cur.glassDock.refractionStrength.toDouble()).toFloat()
+                    refractionStrength = g.optDouble("refractionStrength", cur.glassDock.refractionStrength.toDouble()).toFloat(),
+                    twoGlassEnabled = g.optBoolean("twoGlassEnabled", cur.glassDock.twoGlassEnabled),
+                    chromaticDispersion = g.optDouble("chromaticDispersion", cur.glassDock.chromaticDispersion.toDouble()).toFloat()
                 ) else cur.glassDock
             )
         }

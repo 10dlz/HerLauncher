@@ -5,8 +5,14 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
+import androidx.core.graphics.ColorUtils
 import androidx.palette.graphics.Palette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -42,7 +48,7 @@ class WallpaperHelper(private val context: Context) {
         }.getOrDefault(fallback)
     }
 
-    suspend fun loadSystemWallpaperBitmapIfPermitted(maxDim: Int = 640): Bitmap? = withContext(Dispatchers.IO) {
+    suspend fun loadSystemWallpaperBitmapIfPermitted(maxDim: Int = 1080): Bitmap? = withContext(Dispatchers.IO) {
         runCatching {
             val wm = WallpaperManager.getInstance(context)
             val drawable = wm.drawable ?: return@withContext null
@@ -100,13 +106,61 @@ class WallpaperHelper(private val context: Context) {
 
     /**
      * Pre-blurs a downscaled copy of the wallpaper once on a background thread so
-     * GlassBottomDock never pays a live RenderEffect GPU blur cost at 120Hz.
+     * Glass surfaces never pay a live RenderEffect GPU blur cost at 120Hz.
      */
     suspend fun createPreBlurredBackdrop(source: Bitmap, blurRadiusDp: Float): Bitmap = withContext(Dispatchers.IO) {
-        val small = scaleBitmapDown(ensureSoftwareBitmap(source), 220)
-        val radius = (blurRadiusDp * 0.45f).toInt().coerceIn(0, 18)
+        val small = scaleBitmapDown(ensureSoftwareBitmap(source), 360)
+        val radius = (blurRadiusDp * 0.65f).toInt().coerceIn(0, 22)
         if (radius <= 0) return@withContext small
         fastBoxBlur(small, radius)
+    }
+
+    /**
+     * Creates a smooth Monet-derived silk chromatic gradient bitmap used only as an internal
+     * glass optical medium when Android restricts reading the raw WallpaperManager bitmap.
+     */
+    fun createAmbientSilkBackdrop(
+        seeds: List<Int>,
+        isDark: Boolean,
+        width: Int = 540,
+        height: Int = 1170
+    ): Bitmap {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val primary = seeds.getOrNull(0) ?: 0xFF4C8BF5.toInt()
+        val secondary = seeds.getOrNull(1) ?: ColorUtils.blendARGB(primary, 0xFFEC4899.toInt(), 0.45f)
+        val tertiary = seeds.getOrNull(2) ?: ColorUtils.blendARGB(primary, 0xFF06B6D4.toInt(), 0.45f)
+
+        val baseTop = if (isDark) ColorUtils.blendARGB(primary, 0xFF0B0E18.toInt(), 0.72f)
+        else ColorUtils.blendARGB(primary, 0xFFF4F6FA.toInt(), 0.48f)
+        val baseMid = if (isDark) ColorUtils.blendARGB(secondary, 0xFF101322.toInt(), 0.62f)
+        else ColorUtils.blendARGB(secondary, 0xFFE9EFF8.toInt(), 0.36f)
+        val baseBot = if (isDark) ColorUtils.blendARGB(tertiary, 0xFF090C14.toInt(), 0.68f)
+        else ColorUtils.blendARGB(tertiary, 0xFFEEF2FA.toInt(), 0.42f)
+
+        val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, width.toFloat(), height.toFloat(),
+                intArrayOf(baseTop, baseMid, baseBot),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), basePaint)
+
+        fun drawLobe(cx: Float, cy: Float, radius: Float, argb: Int, alpha: Int) {
+            val c = ColorUtils.setAlphaComponent(argb, alpha)
+            val trans = ColorUtils.setAlphaComponent(argb, 0)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(cx, cy, radius, intArrayOf(c, trans), null, Shader.TileMode.CLAMP)
+            }
+            canvas.drawCircle(cx, cy, radius, p)
+        }
+
+        drawLobe(width * 0.18f, height * 0.24f, width * 0.78f, primary, if (isDark) 150 else 195)
+        drawLobe(width * 0.85f, height * 0.46f, width * 0.74f, secondary, if (isDark) 140 else 185)
+        drawLobe(width * 0.38f, height * 0.82f, width * 0.86f, tertiary, if (isDark) 160 else 190)
+        return bmp
     }
 
     fun extractSeedsFromBitmap(bitmap: Bitmap): ExtractedWallpaperPalette {

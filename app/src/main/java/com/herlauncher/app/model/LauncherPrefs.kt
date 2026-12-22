@@ -24,6 +24,7 @@ enum class PaletteStyle(val title: String) {
 enum class IconShape(val title: String) {
     CIRCLE("Круг"),
     SQUIRCLE("Сквиркл"),
+    SCALLOPED("Лепесток"),
     ROUNDED_SQUARE("Квадрат"),
     TEARDROP("Капля"),
     PEBBLE("Галька")
@@ -121,12 +122,14 @@ enum class StylePreset(val title: String, val subtitle: String) {
 data class GlassDockSettings(
     val enabled: Boolean = true,
     val style: GlassStyle = GlassStyle.LIQUID,
-    val opacity: Float = 0.42f,
-    val blurRadiusDp: Float = 22f,
-    val cornerRadiusDp: Float = 28f,
+    val opacity: Float = 0.24f,
+    val blurRadiusDp: Float = 16f,
+    val cornerRadiusDp: Float = 30f,
     val borderGlow: Boolean = true,
-    val tintStrength: Float = 0.35f,
-    val refractionStrength: Float = 0.72f
+    val tintStrength: Float = 0.16f,
+    val refractionStrength: Float = 0.85f,
+    val twoGlassEnabled: Boolean = true,
+    val chromaticDispersion: Float = 0.85f
 )
 
 data class MonetPreset(

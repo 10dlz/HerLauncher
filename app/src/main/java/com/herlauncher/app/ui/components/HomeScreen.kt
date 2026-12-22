@@ -153,7 +153,8 @@ fun HomeScreen(
     currentPageChanged: (Int) -> Unit,
     onScrollPositionChanged: (Float) -> Unit,
     screenWidthPx: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    wallpaperBackdrop: ImageBitmap? = null
 ) {
     val isDragging = dragSession != null && dragSession.hasEnteredDrag
     val smartOffset = if (settings.enableSmartFeedPage) 1 else 0
@@ -216,6 +217,15 @@ fun HomeScreen(
     val hoveredDockSlot = (activeDropTarget as? DropTarget.DockSlot)?.index
     val onDesktopPage = pagerState.currentPage >= smartOffset
 
+    val minPage = if (settings.enableSmartFeedPage) -1f else 0f
+    val maxPage = (layout.pageCount - 1).coerceAtLeast(0).toFloat()
+    val centerPage = (minPage + maxPage) * 0.5f
+    val halfSpan = ((maxPage - minPage) * 0.5f).coerceAtLeast(1f)
+    val scrollPos = pagerState.currentPage + pagerState.currentPageOffsetFraction - smartOffset
+    val normalizedParallax = ((scrollPos - centerPage) / halfSpan).coerceIn(-1f, 1f)
+    val parallaxOffsetPx = normalizedParallax * screenWidthPx * 0.042f * settings.wallpaperParallax.coerceIn(0f, 1f)
+    val effectiveBackdrop = wallpaperBackdrop ?: blurredBackdrop
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -268,7 +278,12 @@ fun HomeScreen(
                                 onTogglePlayPause = onTogglePlayPause,
                                 onSkipNext = onSkipNext,
                                 onOpenPlayer = onOpenPlayerApp,
-                                onWallpaperSurface = true
+                                onWallpaperSurface = true,
+                                settings = settings,
+                                isDark = isDark,
+                                wallpaperBackdrop = effectiveBackdrop,
+                                blurredBackdrop = blurredBackdrop,
+                                parallaxOffsetPx = parallaxOffsetPx
                             )
                         }
                     }
@@ -338,7 +353,10 @@ fun HomeScreen(
                         onUpdateSmartNote = onUpdateSmartNote,
                         onLaunchApp = onLaunchApp,
                         onOpenStyle = onOpenStyle,
-                        onOpenSettings = onOpenSettings
+                        onOpenSettings = onOpenSettings,
+                        wallpaperBackdrop = effectiveBackdrop,
+                        blurredBackdrop = blurredBackdrop,
+                        parallaxOffsetPx = parallaxOffsetPx
                     )
                 } else {
                     val homePageIndex = pagerIndex - smartOffset
@@ -392,6 +410,9 @@ fun HomeScreen(
                         onTapEmpty = { if (resizingItemId != null) onFinishResize() },
                         onDoubleTapEmpty = onDoubleTapEmptySpace,
                         onLongPressEmpty = onLongPressEmptySpace,
+                        wallpaperBackdrop = effectiveBackdrop,
+                        blurredBackdrop = blurredBackdrop,
+                        parallaxOffsetPx = parallaxOffsetPx,
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
@@ -473,7 +494,9 @@ fun HomeScreen(
                     onVoiceSearch = onVoiceSearch,
                     onOpenAiAssistant = onOpenAiAssistant,
                     onOpenStyle = onOpenStyle,
-                    onOpenSettings = onOpenSettings
+                    onOpenSettings = onOpenSettings,
+                    wallpaperBackdrop = effectiveBackdrop,
+                    parallaxOffsetPx = parallaxOffsetPx
                 )
             }
         }
@@ -686,28 +709,60 @@ private fun HomeGridPage(
     onTapEmpty: () -> Unit,
     onDoubleTapEmpty: () -> Unit,
     onLongPressEmpty: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    wallpaperBackdrop: ImageBitmap? = null,
+    blurredBackdrop: ImageBitmap? = null,
+    parallaxOffsetPx: Float = 0f
 ) {
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val showTwoGlassSheet = settings.glassDock.enabled &&
+        settings.glassDock.twoGlassEnabled &&
+        (wallpaperBackdrop != null || blurredBackdrop != null)
 
-    BoxWithConstraints(
-        modifier = modifier
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .onGloballyPositioned { onGridPositioned(it.boundsInWindow()) }
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onTapEmpty,
-                onDoubleClick = {
-                    if (settings.doubleTapToLock) onDoubleTapEmpty()
-                },
-                onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onLongPressEmpty()
-                }
-            )
+    Box(
+        modifier = modifier.padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
+        if (showTwoGlassSheet) {
+            val twoGlassTint = if (isDark) Color(0xFF0E121B) else Color.White
+            val upperGlassSettings = remember(settings.glassDock) {
+                settings.glassDock.copy(
+                    opacity = (settings.glassDock.opacity * 0.50f).coerceIn(0.08f, 0.28f),
+                    tintStrength = (settings.glassDock.tintStrength * 0.45f).coerceIn(0.04f, 0.18f),
+                    blurRadiusDp = (settings.glassDock.blurRadiusDp * 0.65f).coerceIn(6f, 20f)
+                )
+            }
+            CrystalGlassSurface(
+                shape = RoundedCornerShape(30.dp),
+                cornerRadiusDp = 30f,
+                glass = upperGlassSettings,
+                isDark = isDark,
+                backdrop = wallpaperBackdrop,
+                blurredBackdrop = blurredBackdrop,
+                tintColor = twoGlassTint,
+                elevationDp = 4.dp,
+                parallaxOffsetPx = parallaxOffsetPx,
+                modifier = Modifier.matchParentSize()
+            ) {}
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { onGridPositioned(it.boundsInWindow()) }
+                .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onTapEmpty,
+                    onDoubleClick = {
+                        if (settings.doubleTapToLock) onDoubleTapEmpty()
+                    },
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPressEmpty()
+                    }
+                )
+        ) {
         val cellWidth = maxWidth / cols
         val cellHeight = maxHeight / rows
         val cellWidthPx = with(density) { cellWidth.toPx() }
@@ -831,7 +886,9 @@ private fun HomeGridPage(
                                 onDragStart = { offset -> onDragStartItem(item, null, offset) },
                                 onDrag = onDrag,
                                 onDragEnd = onDragEnd,
-                                onDragCancel = onDragCancel
+                                onDragCancel = onDragCancel,
+                                wallpaperBackdrop = wallpaperBackdrop,
+                                blurredBackdrop = blurredBackdrop
                             )
                         }
                         is HomeItem.BuiltInWidget -> {
@@ -845,7 +902,11 @@ private fun HomeGridPage(
                                 onDragEnd = onDragEnd,
                                 onDragCancel = onDragCancel,
                                 onUpdateNote = { newText -> onUpdateQuickNote(item.id, newText) },
-                                modifier = Modifier.padding(2.dp)
+                                modifier = Modifier.padding(2.dp),
+                                glassSettings = settings.glassDock,
+                                wallpaperBackdrop = wallpaperBackdrop,
+                                blurredBackdrop = blurredBackdrop,
+                                parallaxOffsetPx = parallaxOffsetPx
                             )
                         }
                         is HomeItem.SystemWidget -> {
@@ -864,6 +925,7 @@ private fun HomeGridPage(
                     }
                 }
             }
+        }
         }
     }
 }

@@ -77,6 +77,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -135,7 +137,9 @@ fun DrawerOverlay(
     onCloseDrawer: () -> Unit,
     onDragDrawerDelta: (Float) -> Unit,
     onDragDrawerEnd: (Float) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    wallpaperBackdrop: ImageBitmap? = null,
+    blurredBackdrop: ImageBitmap? = null
 ) {
     if (!isVisible && !hiddenForDragOut) return
 
@@ -372,7 +376,13 @@ fun DrawerOverlay(
     var activeScrubLetter by remember { mutableStateOf<Char?>(null) }
 
     val topCorner = if (isFullyOpen) 0.dp else 28.dp
-    val bgColor = if (isFullyOpen) scheme.surfaceContainerLowest else scheme.surfaceContainerLowest.copy(alpha = 0.96f)
+    val drawerMedium = blurredBackdrop ?: wallpaperBackdrop
+    val bgColor = if (drawerMedium != null) {
+        if (isDark) Color(0xFF0C0F18).copy(alpha = 0.74f)
+        else scheme.surfaceContainerLowest.copy(alpha = 0.80f)
+    } else {
+        if (isFullyOpen) scheme.surfaceContainerLowest else scheme.surfaceContainerLowest.copy(alpha = 0.96f)
+    }
 
     Box(
         modifier = modifier
@@ -389,11 +399,29 @@ fun DrawerOverlay(
             }
             .clip(RoundedCornerShape(topStart = topCorner, topEnd = topCorner))
             .background(bgColor)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        if (drawerMedium != null) {
+            Image(
+                bitmap = drawerMedium,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(bgColor)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            // Swipe-down gesture top strip
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -410,34 +438,18 @@ fun DrawerOverlay(
                             onDragCancel = { onDragDrawerEnd(0f) }
                         )
                     }
-                    .padding(top = 8.dp, bottom = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(38.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(scheme.onSurfaceVariant.copy(alpha = 0.35f))
-                )
-            }
+                    .height(14.dp)
+            )
 
-            // Pixel Search Pill
+            // Crystal Liquid Glass Search Pill + Settings Orb
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = scheme.surfaceContainerHigh,
-                    tonalElevation = 2.dp,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp)
-                ) {
+                val searchInner: @Composable () -> Unit = {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
@@ -447,7 +459,7 @@ fun DrawerOverlay(
                         Icon(
                             imageVector = Icons.Outlined.Search,
                             contentDescription = null,
-                            tint = scheme.primary,
+                            tint = if (isDark && drawerMedium != null) Color.White.copy(alpha = 0.88f) else scheme.primary,
                             modifier = Modifier.size(21.dp)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -456,7 +468,7 @@ fun DrawerOverlay(
                                 Text(
                                     text = "Поиск",
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = scheme.onSurfaceVariant
+                                    color = if (isDark && drawerMedium != null) Color.White.copy(alpha = 0.65f) else scheme.onSurfaceVariant
                                 )
                             }
                             BasicTextField(
@@ -481,7 +493,9 @@ fun DrawerOverlay(
                                         }
                                     }
                                 ),
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    color = if (isDark && drawerMedium != null) Color.White else scheme.onSurface
+                                ),
                                 cursorBrush = SolidColor(scheme.primary),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -496,7 +510,7 @@ fun DrawerOverlay(
                                 Icon(
                                     imageVector = Icons.Outlined.Close,
                                     contentDescription = "Очистить",
-                                    tint = scheme.onSurfaceVariant,
+                                    tint = if (isDark && drawerMedium != null) Color.White.copy(alpha = 0.80f) else scheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -506,8 +520,8 @@ fun DrawerOverlay(
                                     modifier = Modifier
                                         .size(32.dp)
                                         .clip(CircleShape)
-                                        .background(scheme.primary.copy(alpha = 0.14f))
-                                        .border(1.dp, scheme.primary.copy(alpha = 0.30f), CircleShape)
+                                        .background(scheme.primary.copy(alpha = 0.16f))
+                                        .border(1.dp, scheme.primary.copy(alpha = 0.35f), CircleShape)
                                         .clickable(onClick = onOpenAiAssistant),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -527,7 +541,7 @@ fun DrawerOverlay(
                                 Icon(
                                     imageVector = Icons.Outlined.KeyboardArrowDown,
                                     contentDescription = "Свернуть",
-                                    tint = scheme.onSurfaceVariant,
+                                    tint = if (isDark && drawerMedium != null) Color.White.copy(alpha = 0.78f) else scheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -535,21 +549,69 @@ fun DrawerOverlay(
                     }
                 }
 
-                Surface(
-                    shape = CircleShape,
-                    color = scheme.primaryContainer,
-                    modifier = Modifier
-                        .size(50.dp)
-                        .clip(CircleShape)
-                        .clickable { onOpenSettings() }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = "Настройки",
-                            tint = scheme.onPrimaryContainer,
-                            modifier = Modifier.size(22.dp)
-                        )
+                if (settings.glassDock.enabled && drawerMedium != null) {
+                    CrystalGlassSurface(
+                        shape = CircleShape,
+                        cornerRadiusDp = 26f,
+                        glass = settings.glassDock,
+                        isDark = isDark,
+                        backdrop = wallpaperBackdrop ?: blurredBackdrop,
+                        blurredBackdrop = blurredBackdrop,
+                        tintColor = if (isDark) Color(0xFF141824) else Color.White,
+                        elevationDp = 8.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                    ) { searchInner() }
+
+                    CrystalGlassSurface(
+                        shape = CircleShape,
+                        cornerRadiusDp = 25f,
+                        glass = settings.glassDock,
+                        isDark = isDark,
+                        backdrop = wallpaperBackdrop ?: blurredBackdrop,
+                        blurredBackdrop = blurredBackdrop,
+                        tintColor = scheme.primaryContainer,
+                        elevationDp = 8.dp,
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clickable { onOpenSettings() }
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = "Настройки",
+                                tint = if (isDark) Color.White else scheme.onPrimaryContainer,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = scheme.surfaceContainerHigh,
+                        tonalElevation = 2.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                    ) { searchInner() }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = scheme.primaryContainer,
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(CircleShape)
+                            .clickable { onOpenSettings() }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = "Настройки",
+                                tint = scheme.onPrimaryContainer,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -925,10 +987,15 @@ fun DrawerOverlay(
                 isDark = isDark,
                 refractionStrength = settings.glassDock.refractionStrength,
                 barHeight = 56.dp,
+                backdrop = wallpaperBackdrop ?: blurredBackdrop,
+                blurredBackdrop = blurredBackdrop,
+                chromaticDispersion = settings.glassDock.chromaticDispersion,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .imePadding()
                     .fillMaxWidth(if (drawerTabs.size == 2) 0.68f else 0.92f)
-                    .padding(bottom = 8.dp)
+                    .padding(bottom = 10.dp)
             )
         }
     }

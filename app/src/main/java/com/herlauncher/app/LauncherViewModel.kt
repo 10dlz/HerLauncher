@@ -142,6 +142,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val _wallpaperBackdropBitmap = MutableStateFlow<ImageBitmap?>(null)
     val wallpaperBackdropBitmap: StateFlow<ImageBitmap?> = _wallpaperBackdropBitmap.asStateFlow()
 
+    private val _opticalBackdropBitmap = MutableStateFlow<ImageBitmap?>(null)
+    val opticalBackdropBitmap: StateFlow<ImageBitmap?> = _opticalBackdropBitmap.asStateFlow()
+
     private val _blurredBackdropBitmap = MutableStateFlow<ImageBitmap?>(null)
     val blurredBackdropBitmap: StateFlow<ImageBitmap?> = _blurredBackdropBitmap.asStateFlow()
 
@@ -254,18 +257,36 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
 
             val rawBmp = cachedRawWallpaperBmp
-            if (rawBmp != null && (lastBlurRadius != prefs.glassDock.blurRadiusDp || _blurredBackdropBitmap.value == null)) {
-                lastBlurRadius = prefs.glassDock.blurRadiusDp
-                _blurredBackdropBitmap.value = wallpaperHelper
-                    .createPreBlurredBackdrop(rawBmp, prefs.glassDock.blurRadiusDp)
-                    .asImageBitmap()
-            } else if (rawBmp == null) {
-                _blurredBackdropBitmap.value = null
+            val imageSeeds = rawBmp?.let { wallpaperHelper.extractSeedsFromBitmap(it) }
+            val candidates = ((imageSeeds?.candidateSeeds ?: emptyList()) + systemExtracted.candidateSeeds)
+                .distinct()
+                .take(6)
+            _wallpaperSeeds.value = candidates
+
+            val silkFallback = if (rawBmp == null) {
+                wallpaperHelper.createAmbientSilkBackdrop(
+                    seeds = candidates,
+                    isDark = prefs.themeMode == ThemeMode.DARK
+                )
+            } else null
+
+            val effectiveOpticalBmp = rawBmp ?: silkFallback
+            _opticalBackdropBitmap.value = if (rawBmp != null) {
+                _wallpaperBackdropBitmap.value
+            } else {
+                silkFallback?.asImageBitmap()
             }
 
-            val imageSeeds = rawBmp?.let { wallpaperHelper.extractSeedsFromBitmap(it) }
-            val candidates = (imageSeeds?.candidateSeeds ?: emptyList()) + systemExtracted.candidateSeeds
-            _wallpaperSeeds.value = candidates.distinct().take(6)
+            if (effectiveOpticalBmp != null &&
+                (lastBlurRadius != prefs.glassDock.blurRadiusDp || _blurredBackdropBitmap.value == null || rawBmp == null)
+            ) {
+                lastBlurRadius = prefs.glassDock.blurRadiusDp
+                _blurredBackdropBitmap.value = wallpaperHelper
+                    .createPreBlurredBackdrop(effectiveOpticalBmp, prefs.glassDock.blurRadiusDp)
+                    .asImageBitmap()
+            } else if (effectiveOpticalBmp == null) {
+                _blurredBackdropBitmap.value = null
+            }
 
             _effectiveSeedArgb.value = when (prefs.paletteSource) {
                 PaletteSource.WALLPAPER_SYSTEM -> systemExtracted.primarySeed
@@ -1487,12 +1508,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     glassDock = GlassDockSettings(
                         enabled = true,
                         style = GlassStyle.LIQUID,
-                        opacity = 0.34f,
-                        blurRadiusDp = 26f,
-                        cornerRadiusDp = 32f,
+                        opacity = 0.22f,
+                        blurRadiusDp = 16f,
+                        cornerRadiusDp = 30f,
                         borderGlow = true,
-                        tintStrength = 0.42f,
-                        refractionStrength = 0.88f
+                        tintStrength = 0.16f,
+                        refractionStrength = 0.92f,
+                        twoGlassEnabled = true,
+                        chromaticDispersion = 0.90f
                     )
                 )
                 StylePreset.MINIMAL -> current.copy(

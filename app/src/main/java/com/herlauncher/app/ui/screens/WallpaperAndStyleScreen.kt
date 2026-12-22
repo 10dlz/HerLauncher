@@ -66,7 +66,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.herlauncher.app.R
 import com.herlauncher.app.icons.IconShapeHelper
+import com.herlauncher.app.ui.components.CrystalGlassSurface
 import com.herlauncher.app.model.FolderPreviewStyle
 import com.herlauncher.app.model.GlassDockSettings
 import com.herlauncher.app.model.GlassStyle
@@ -392,17 +395,48 @@ fun WallpaperAndStyleScreen(
 
                                         Spacer(modifier = Modifier.height(8.dp))
                                         if (settings.glassDock.style == GlassStyle.LIQUID) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .clickable {
+                                                        onUpdateGlass { it.copy(twoGlassEnabled = !it.twoGlassEnabled) }
+                                                    }
+                                                    .padding(vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                                    Text("Режим «Два стекла»", style = MaterialTheme.typography.titleSmall)
+                                                    Text(
+                                                        "Верхнее стекло над рабочим столом + док-капсула",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = scheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Switch(
+                                                    checked = settings.glassDock.twoGlassEnabled,
+                                                    onCheckedChange = { v -> onUpdateGlass { it.copy(twoGlassEnabled = v) } }
+                                                )
+                                            }
+
                                             LabeledSlider(
                                                 label = "Преломление линзы (${(settings.glassDock.refractionStrength * 100).toInt()}%)",
                                                 value = settings.glassDock.refractionStrength,
-                                                range = 0.20f..1.15f,
+                                                range = 0.20f..1.25f,
                                                 onValueChange = { v -> onUpdateGlass { it.copy(refractionStrength = v) } }
+                                            )
+                                            LabeledSlider(
+                                                label = "Хроматическая дисперсия (${(settings.glassDock.chromaticDispersion * 100).toInt()}%)",
+                                                value = settings.glassDock.chromaticDispersion,
+                                                range = 0f..1.25f,
+                                                onValueChange = { v -> onUpdateGlass { it.copy(chromaticDispersion = v) } }
                                             )
                                         }
                                         LabeledSlider(
                                             label = "Плотность (${(settings.glassDock.opacity * 100).toInt()}%)",
                                             value = settings.glassDock.opacity,
-                                            range = 0.16f..0.82f,
+                                            range = 0.08f..0.78f,
                                             onValueChange = { v -> onUpdateGlass { it.copy(opacity = v) } }
                                         )
                                         LabeledSlider(
@@ -579,6 +613,9 @@ fun WallpaperAndStyleScreen(
             onSelectIndex = { selectedTab = it },
             isDark = isDark,
             refractionStrength = settings.glassDock.refractionStrength,
+            backdrop = wallpaperBackdrop ?: blurredBackdrop,
+            blurredBackdrop = blurredBackdrop,
+            chromaticDispersion = settings.glassDock.chromaticDispersion,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -637,6 +674,7 @@ private fun LiveStylePreviewCard(
     val iconShape = remember(settings.iconShape) { IconShapeHelper.toComposeShape(settings.iconShape) }
     val glass = settings.glassDock
     val isLiquid = glass.enabled && glass.style == GlassStyle.LIQUID
+    val medium = wallpaperBackdrop ?: blurredBackdrop
     val dateText = remember {
         SimpleDateFormat("EEE, d MMM", Locale("ru")).format(Date()).replaceFirstChar { it.uppercase() }
     }
@@ -644,8 +682,8 @@ private fun LiveStylePreviewCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(200.dp)
-            .clip(RoundedCornerShape(28.dp))
+            .height(228.dp)
+            .clip(RoundedCornerShape(30.dp))
             .background(
                 Brush.linearGradient(
                     colors = listOf(
@@ -668,133 +706,173 @@ private fun LiveStylePreviewCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(14.dp),
+                .padding(12.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
-                Text(
-                    text = dateText,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val sampleColors = listOf(
-                        scheme.primaryContainer,
-                        scheme.secondaryContainer,
-                        scheme.tertiaryContainer,
-                        scheme.primary
+            // Upper Workspace Preview (supports «Два стекла» crystal panel)
+            val upperContent: @Composable () -> Unit = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = dateText,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White
                     )
-                    sampleColors.forEachIndexed { idx, col ->
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp * settings.iconScale)
-                                .clip(iconShape)
-                                .background(
-                                    if (settings.iconThemeMode == IconThemeMode.ORIGINAL) col
-                                    else scheme.primaryContainer
-                                )
-                                .border(
-                                    width = if (idx == 0) 0.dp else 0.dp,
-                                    color = Color.Transparent,
-                                    shape = iconShape
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        val sampleColors = listOf(
+                            scheme.primaryContainer,
+                            scheme.secondaryContainer,
+                            scheme.tertiaryContainer,
+                            scheme.primary
+                        )
+                        sampleColors.forEachIndexed { idx, col ->
                             Box(
                                 modifier = Modifier
-                                    .size(14.dp)
-                                    .clip(CircleShape)
+                                    .size(34.dp * settings.iconScale.coerceIn(0.85f, 1.12f))
+                                    .clip(iconShape)
                                     .background(
-                                        if (settings.iconThemeMode == IconThemeMode.ORIGINAL && idx == 3) scheme.onPrimary
-                                        else scheme.onPrimaryContainer.copy(alpha = 0.72f)
-                                    )
-                            )
+                                        if (settings.iconThemeMode == IconThemeMode.ORIGINAL) col
+                                        else scheme.primaryContainer
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(13.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (settings.iconThemeMode == IconThemeMode.ORIGINAL && idx == 3) scheme.onPrimary
+                                            else scheme.onPrimaryContainer.copy(alpha = 0.72f)
+                                        )
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            val dockShape = RoundedCornerShape((glass.cornerRadiusDp * 0.72f).dp)
-            val rimBrush = if (isLiquid) {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.85f),
-                        Color(0xFF38BDF8).copy(alpha = 0.35f * glass.refractionStrength),
-                        Color(0xFFF59E0B).copy(alpha = 0.32f * glass.refractionStrength),
-                        Color.White.copy(alpha = 0.35f)
-                    )
-                )
+            if (glass.enabled && glass.twoGlassEnabled && medium != null) {
+                CrystalGlassSurface(
+                    shape = RoundedCornerShape(22.dp),
+                    cornerRadiusDp = 22f,
+                    glass = glass.copy(
+                        opacity = (glass.opacity * 0.55f).coerceIn(0.08f, 0.28f),
+                        tintStrength = (glass.tintStrength * 0.5f).coerceIn(0.04f, 0.18f)
+                    ),
+                    isDark = isDark,
+                    backdrop = wallpaperBackdrop,
+                    blurredBackdrop = blurredBackdrop,
+                    tintColor = if (isDark) Color(0xFF0E121B) else Color.White,
+                    elevationDp = 4.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) { upperContent() }
             } else {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (isDark) 0.28f else 0.65f),
-                        Color.White.copy(alpha = 0.12f)
-                    )
-                )
+                upperContent()
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(dockShape)
-                    .then(
-                        if (glass.enabled && glass.borderGlow) {
-                            Modifier.border(if (isLiquid) 1.4.dp else 1.dp, rimBrush, dockShape)
-                        } else Modifier
-                    )
-            ) {
-                if (glass.enabled && blurredBackdrop != null) {
-                    Image(
-                        bitmap = blurredBackdrop,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        alignment = Alignment.BottomCenter,
-                        modifier = Modifier.matchParentSize()
-                    )
-                }
-                if (glass.enabled) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        scheme.surfaceContainerHigh.copy(alpha = glass.opacity),
-                                        scheme.primaryContainer.copy(alpha = glass.tintStrength * 0.45f)
-                                    )
-                                )
-                            )
-                    )
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (settings.showSearchInDock) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CrystalGlassSurface(
+                            shape = CircleShape,
+                            cornerRadiusDp = 14f,
+                            glass = glass,
+                            isDark = isDark,
+                            backdrop = medium,
+                            blurredBackdrop = blurredBackdrop,
+                            tintColor = if (isDark) Color(0xFF10131C) else Color.White,
+                            elevationDp = 4.dp,
+                            forceEnableGlass = glass.enabled,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(26.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Поиск",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = if (isDark) Color.White.copy(alpha = 0.78f) else scheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (settings.aiEnabled) {
+                            CrystalGlassSurface(
+                                shape = CircleShape,
+                                cornerRadiusDp = 13f,
+                                glass = glass,
+                                isDark = isDark,
+                                backdrop = medium,
+                                blurredBackdrop = blurredBackdrop,
+                                tintColor = scheme.primaryContainer.copy(alpha = 0.4f),
+                                elevationDp = 4.dp,
+                                forceEnableGlass = glass.enabled,
+                                modifier = Modifier.size(26.dp)
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Image(
+                                        painter = androidx.compose.ui.res.painterResource(id = R.drawable.cat_hermax_main),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val dockShape = RoundedCornerShape((glass.cornerRadiusDp * 0.72f).dp)
+                val dockPreviewInner: @Composable () -> Unit = {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
                         repeat(4) {
                             Box(
                                 modifier = Modifier
-                                    .size(24.dp)
+                                    .size(26.dp)
                                     .clip(iconShape)
                                     .background(scheme.primaryContainer)
                             )
                         }
                     }
-                    if (settings.showSearchInDock) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(16.dp)
-                                .clip(CircleShape)
-                                .background(scheme.surfaceContainerLowest.copy(alpha = 0.55f))
-                        )
-                    }
+                }
+
+                if (glass.enabled) {
+                    CrystalGlassSurface(
+                        shape = dockShape,
+                        cornerRadiusDp = glass.cornerRadiusDp * 0.72f,
+                        glass = glass,
+                        isDark = isDark,
+                        backdrop = medium,
+                        blurredBackdrop = blurredBackdrop,
+                        tintColor = if (isDark) Color(0xFF10131C) else Color.White,
+                        elevationDp = 8.dp,
+                        enableTouchRefraction = true,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { dockPreviewInner() }
+                } else {
+                    Box(modifier = Modifier.fillMaxWidth()) { dockPreviewInner() }
                 }
             }
         }

@@ -139,7 +139,9 @@ fun AiAssistantOverlay(
     onSpeakMessage: (AiChatMessage) -> Unit,
     onLaunchAppFromMessage: (AppInfo) -> Unit,
     onClearChat: () -> Unit,
-    onOpenAiSettings: () -> Unit
+    onOpenAiSettings: () -> Unit,
+    wallpaperBackdrop: ImageBitmap? = null,
+    blurredBackdrop: ImageBitmap? = null
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -227,9 +229,9 @@ fun AiAssistantOverlay(
         )
         val auraAlpha by animateFloatAsState(
             targetValue = when {
-                isListening -> 0.85f
-                isThinking -> 0.75f
-                else -> 0.48f
+                isListening -> 0.72f
+                isThinking -> 0.62f
+                else -> 0.24f
             },
             animationSpec = tween(320),
             label = "aura_alpha"
@@ -237,24 +239,41 @@ fun AiAssistantOverlay(
 
         val borderColors = when {
             isListening -> listOf(Color(0xFFFF8E72), Color(0xFFFFC168), Color(0xFFDF6EFF), Color(0xFFFF8E72))
-            isThinking -> listOf(Color(0xFF8C6EFF), Color(0xFF42D4FF), Color(0xFFC58CFF), Color(0xFF8C6EFF))
-            else -> listOf(Color(0xFF8F6BFF), Color(0xFFD5A6FF), Color(0xFF6B8BFF), Color(0xFF8F6BFF))
+            isThinking -> listOf(Color(0xFF7AD4FF), Color(0xFF8C6EFF), Color(0xFFC58CFF), Color(0xFF7AD4FF))
+            else -> listOf(Color(0xFF88D4FF), Color(0xFFC4A8FF), Color(0xFFFFC28C), Color(0xFF88D4FF))
         }
+
+        val effectiveBackdrop = blurredBackdrop ?: wallpaperBackdrop
+        val crystalMedium = wallpaperBackdrop ?: blurredBackdrop
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF0A0812).copy(alpha = 0.56f),
-                            Color(0xFF0F0C1C).copy(alpha = 0.68f),
-                            Color(0xFF0A0714).copy(alpha = 0.82f)
-                        )
-                    )
-                )
+                .background(Color(0xFF07080F).copy(alpha = 0.76f))
         ) {
-            // Luminous Liquid Glass Screen Edge Glow Aura (matching reference video)
+            if (effectiveBackdrop != null) {
+                Image(
+                    bitmap = effectiveBackdrop,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0xFF090A12).copy(alpha = 0.56f),
+                                    Color(0xFF0A0B14).copy(alpha = 0.64f),
+                                    Color(0xFF06070D).copy(alpha = 0.78f)
+                                )
+                            )
+                        )
+                )
+            }
+
+            // Whisper-quiet Apple Intelligence delicate screen-edge refraction aura
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val shift = (floatPhase / 360f) * size.width
                 val brush = Brush.linearGradient(
@@ -266,19 +285,13 @@ fun AiAssistantOverlay(
                 drawRoundRect(
                     brush = brush,
                     cornerRadius = corner,
-                    alpha = auraAlpha * 0.28f,
-                    style = Stroke(width = 18.dp.toPx())
+                    alpha = auraAlpha * 0.20f,
+                    style = Stroke(width = 11.dp.toPx())
                 )
                 drawRoundRect(
                     brush = brush,
                     cornerRadius = corner,
                     alpha = auraAlpha * 0.55f,
-                    style = Stroke(width = 6.dp.toPx())
-                )
-                drawRoundRect(
-                    brush = brush,
-                    cornerRadius = corner,
-                    alpha = auraAlpha * 0.90f,
                     style = Stroke(width = 2.dp.toPx())
                 )
             }
@@ -303,53 +316,53 @@ fun AiAssistantOverlay(
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.Bottom
             ) {
-                // Top Liquid Glass Status & Quick Controls Row
+                // Top Whisper-Quiet Apple-Clean Controls Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val engineText = if (settings.aiApiKey.trim().startsWith("hl_dlz10_")) {
-                        "Котик HerMax · Безлимит @dlz10"
+                        "Qwen 3.5 · @dlz10"
                     } else if (settings.hasCustomAiKey) {
-                        "${shortModelName(settings.aiModel)} · Свой ключ"
+                        shortModelName(settings.aiModel)
                     } else if (settings.aiTrialRemaining > 0) {
-                        "Котик HerMax · Пробный (${settings.aiTrialRemaining}/${settings.aiTrialMaxCount})"
+                        "Qwen 3.5 · ${settings.aiTrialRemaining}/${settings.aiTrialMaxCount}"
                     } else {
-                        "Пробный лимит всё · Вставьте ключ"
+                        "Лимит исчерпан"
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0xFF1A1727).copy(alpha = 0.72f))
-                            .border(
-                                width = 1.dp,
-                                color = if (!settings.hasCustomAiKey && settings.aiTrialRemaining == 0) {
-                                    Color(0xFFFFB77D).copy(alpha = 0.75f)
-                                } else {
-                                    Color.White.copy(alpha = 0.22f)
-                                },
-                                shape = CircleShape
-                            )
-                            .clickable(onClick = onOpenAiSettings)
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    CrystalGlassSurface(
+                        shape = CircleShape,
+                        cornerRadiusDp = 18f,
+                        glass = settings.glassDock.copy(opacity = 0.24f),
+                        isDark = true,
+                        backdrop = crystalMedium,
+                        blurredBackdrop = blurredBackdrop,
+                        tintColor = Color(0xFF141824),
+                        elevationDp = 4.dp,
+                        forceEnableGlass = true,
+                        modifier = Modifier.clickable(onClick = onOpenAiSettings)
                     ) {
-                        Icon(
-                            imageVector = if (settings.hasCustomAiKey) Icons.Outlined.AutoAwesome else Icons.Outlined.Key,
-                            contentDescription = null,
-                            tint = Color(0xFFD6B8FF),
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = engineText,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                            color = Color.White.copy(alpha = 0.94f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (settings.hasCustomAiKey) Icons.Outlined.AutoAwesome else Icons.Outlined.Key,
+                                contentDescription = null,
+                                tint = Color(0xFFB5E3FF),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = engineText,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                color = Color.White.copy(alpha = 0.92f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
                     Row(
@@ -360,17 +373,26 @@ fun AiAssistantOverlay(
                             TopGlassCircleButton(
                                 icon = Icons.Outlined.DeleteSweep,
                                 contentDescription = "Очистить диалог",
+                                glass = settings.glassDock,
+                                backdrop = crystalMedium,
+                                blurredBackdrop = blurredBackdrop,
                                 onClick = onClearChat
                             )
                         }
                         TopGlassCircleButton(
                             icon = Icons.Outlined.Tune,
                             contentDescription = "Настройки ИИ",
+                            glass = settings.glassDock,
+                            backdrop = crystalMedium,
+                            blurredBackdrop = blurredBackdrop,
                             onClick = onOpenAiSettings
                         )
                         TopGlassCircleButton(
                             icon = Icons.Outlined.Close,
                             contentDescription = "Закрыть",
+                            glass = settings.glassDock,
+                            backdrop = crystalMedium,
+                            blurredBackdrop = blurredBackdrop,
                             onClick = onDismiss
                         )
                     }
@@ -378,79 +400,27 @@ fun AiAssistantOverlay(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Chat History List
+                // Airy Chat History (zero welcome-card / starter-chip slop)
                 Box(
                     modifier = Modifier
                         .weight(1f, fill = true)
                         .fillMaxWidth()
                 ) {
                     if (messages.isEmpty() && !isThinking) {
-                        Column(
+                        Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(bottom = 14.dp)
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(24.dp),
-                                color = Color(0xFF1A1728).copy(alpha = 0.72f),
-                                modifier = Modifier
-                                    .widthIn(max = 320.dp)
-                                    .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(24.dp))
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "Привет! Я Котик HerMax",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = Color.White
-                                    )
-                                    Text(
-                                        text = if (settings.hasCustomAiKey) {
-                                            "Подключён ${shortModelName(settings.aiModel)}. Могу открыть любое приложение или ответить на вопрос."
-                                        } else {
-                                            "Работает пробный ИИ Qwen (${settings.aiTrialRemaining} запросов бесплатно). Попроси меня открыть приложение или спроси что-нибудь!"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White.copy(alpha = 0.80f),
-                                        lineHeight = 17.sp
-                                    )
-                                }
-                            }
-
-                            val starterPrompts = listOf(
-                                "Открой Telegram",
-                                "Включи фонарик",
-                                "Открой настройки",
-                                "Расскажи факт про космос"
+                            Text(
+                                text = if (!settings.hasCustomAiKey && settings.aiTrialRemaining == 0) {
+                                    "Нажмите на значок ключа сверху, чтобы вставить API-ключ"
+                                } else {
+                                    "Мяу? Напиши или скажи, что открыть"
+                                },
+                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Normal),
+                                color = Color.White.copy(alpha = 0.72f)
                             )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-                            ) {
-                                starterPrompts.forEach { suggestion ->
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF211C33).copy(alpha = 0.74f))
-                                            .border(1.dp, Color(0xFFCBB6FF).copy(alpha = 0.34f), CircleShape)
-                                            .clickable { onSendPrompt(suggestion) }
-                                            .padding(horizontal = 13.dp, vertical = 8.dp)
-                                    ) {
-                                        Text(
-                                            text = suggestion,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = Color.White.copy(alpha = 0.94f)
-                                        )
-                                    }
-                                }
-                            }
                         }
                     } else {
                         LazyColumn(
@@ -468,6 +438,8 @@ fun AiAssistantOverlay(
                                     iconEngine = iconEngine,
                                     settings = settings,
                                     isDark = isDark,
+                                    wallpaperBackdrop = crystalMedium,
+                                    blurredBackdrop = blurredBackdrop,
                                     getDisplayLabel = getDisplayLabel,
                                     onCopy = {
                                         clipboard.setText(AnnotatedString(msg.text))
@@ -560,31 +532,24 @@ fun AiAssistantOverlay(
                     }
                 }
 
-                // Bottom Liquid Glass Capsule Input Bar ("Спроси ИИ..." / "Слушаю..." + Mic/Send/Stop pill)
-                val capsuleBorderColor by animateColorAsState(
-                    targetValue = when {
-                        isListening -> Color(0xFFFFA570).copy(alpha = 0.85f)
-                        isThinking -> Color(0xFFB394FF).copy(alpha = 0.80f)
-                        else -> Color.White.copy(alpha = 0.30f)
-                    },
-                    animationSpec = tween(250),
-                    label = "pill_border"
-                )
-
-                Row(
+                // Bottom Crystal Liquid Glass Input Pill ("Спроси ИИ..." / Mic)
+                CrystalGlassSurface(
+                    shape = CircleShape,
+                    cornerRadiusDp = 29f,
+                    glass = settings.glassDock.copy(opacity = 0.28f),
+                    isDark = true,
+                    backdrop = crystalMedium,
+                    blurredBackdrop = blurredBackdrop,
+                    tintColor = Color(0xFF141624),
+                    elevationDp = 12.dp,
+                    forceEnableGlass = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(58.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color(0xFF231F34).copy(alpha = 0.82f),
-                                    Color(0xFF141220).copy(alpha = 0.88f)
-                                )
-                            )
-                        )
-                        .border(width = 1.2.dp, color = capsuleBorderColor, shape = CircleShape)
+                ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
                         .padding(start = 18.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -678,6 +643,7 @@ fun AiAssistantOverlay(
                         }
                     }
                 }
+                }
             }
         }
     }
@@ -762,23 +728,33 @@ fun AiAssistantOverlay(
 private fun TopGlassCircleButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
+    glass: com.herlauncher.app.model.GlassDockSettings,
+    backdrop: ImageBitmap?,
+    blurredBackdrop: ImageBitmap?,
     onClick: () -> Unit
 ) {
-    Box(
+    CrystalGlassSurface(
+        shape = CircleShape,
+        cornerRadiusDp = 18f,
+        glass = glass.copy(opacity = 0.24f),
+        isDark = true,
+        backdrop = backdrop,
+        blurredBackdrop = blurredBackdrop,
+        tintColor = Color(0xFF141824),
+        elevationDp = 4.dp,
+        forceEnableGlass = true,
         modifier = Modifier
             .size(36.dp)
-            .clip(CircleShape)
-            .background(Color(0xFF1A1727).copy(alpha = 0.72f))
-            .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
+            .clickable(onClick = onClick)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = Color.White,
-            modifier = Modifier.size(18.dp)
-        )
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
 
@@ -791,6 +767,8 @@ private fun AiBubbleItem(
     iconEngine: IconEngine,
     settings: LauncherSettings,
     isDark: Boolean,
+    wallpaperBackdrop: ImageBitmap? = null,
+    blurredBackdrop: ImageBitmap? = null,
     getDisplayLabel: (AppInfo) -> String,
     onCopy: () -> Unit,
     onSpeak: () -> Unit,
@@ -800,35 +778,31 @@ private fun AiBubbleItem(
 ) {
     val scheme = MaterialTheme.colorScheme
     if (message.isUser) {
+        val userShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End
         ) {
-            Box(
-                modifier = Modifier
-                    .widthIn(max = 290.dp)
-                    .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                Color(0xFF6B4EFF).copy(alpha = 0.62f),
-                                Color(0xFF4932B5).copy(alpha = 0.68f)
-                            )
-                        )
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = Color(0xFFCBB6FF).copy(alpha = 0.42f),
-                        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp)
-                    )
-                    .padding(horizontal = 15.dp, vertical = 10.dp)
+            CrystalGlassSurface(
+                shape = userShape,
+                cornerRadiusDp = 22f,
+                glass = settings.glassDock.copy(opacity = 0.34f, tintStrength = 0.44f),
+                isDark = true,
+                backdrop = wallpaperBackdrop,
+                blurredBackdrop = blurredBackdrop,
+                tintColor = scheme.primary,
+                elevationDp = 6.dp,
+                forceEnableGlass = true,
+                modifier = Modifier.widthIn(max = 290.dp)
             ) {
-                Text(
-                    text = message.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White,
-                    lineHeight = 20.sp
-                )
+                Box(modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp)) {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White,
+                        lineHeight = 20.sp
+                    )
+                }
             }
         }
     } else {
@@ -836,65 +810,74 @@ private fun AiBubbleItem(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.Start
         ) {
-            // Video-style 3-action top-left mini glass capsule (Copy, Speak, Expand)
-            Row(
-                modifier = Modifier
-                    .padding(start = 4.dp, bottom = 5.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF151220).copy(alpha = 0.76f))
-                    .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+            // Sleek Crystal 3-action top-left mini capsule (Copy, Speak, Expand)
+            CrystalGlassSurface(
+                shape = CircleShape,
+                cornerRadiusDp = 16f,
+                glass = settings.glassDock.copy(opacity = 0.24f),
+                isDark = true,
+                backdrop = wallpaperBackdrop,
+                blurredBackdrop = blurredBackdrop,
+                tintColor = Color(0xFF141824),
+                elevationDp = 4.dp,
+                forceEnableGlass = true,
+                modifier = Modifier.padding(start = 4.dp, bottom = 5.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.ContentCopy,
-                    contentDescription = "Копировать",
-                    tint = Color.White.copy(alpha = 0.88f),
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clickable(onClick = onCopy)
-                )
-                Icon(
-                    imageVector = if (isSpeaking) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.VolumeUp,
-                    contentDescription = "Озвучить",
-                    tint = if (isSpeaking) Color(0xFFFFB77D) else Color.White.copy(alpha = 0.88f),
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clickable(onClick = onSpeak)
-                )
-                Icon(
-                    imageVector = Icons.Outlined.OpenInFull,
-                    contentDescription = "Развернуть",
-                    tint = Color.White.copy(alpha = 0.88f),
-                    modifier = Modifier
-                        .size(15.dp)
-                        .clickable(onClick = onExpand)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = "Копировать",
+                        tint = Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier
+                            .size(15.dp)
+                            .clickable(onClick = onCopy)
+                    )
+                    Icon(
+                        imageVector = if (isSpeaking) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.VolumeUp,
+                        contentDescription = "Озвучить",
+                        tint = if (isSpeaking) Color(0xFFFFB77D) else Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier
+                            .size(15.dp)
+                            .clickable(onClick = onSpeak)
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.OpenInFull,
+                        contentDescription = "Развернуть",
+                        tint = Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clickable(onClick = onExpand)
+                    )
+                }
             }
 
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 315.dp)
-                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 22.dp, bottomEnd = 22.dp, bottomStart = 6.dp))
-                    .background(
-                        Color(0xFF181524).copy(alpha = 0.76f)
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = if (message.isError) Color(0xFFFF9B8C).copy(alpha = 0.55f)
-                        else Color.White.copy(alpha = 0.24f),
-                        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 22.dp, bottomEnd = 22.dp, bottomStart = 6.dp)
-                    )
-                    .padding(horizontal = 15.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp)
+            val aiShape = RoundedCornerShape(topStart = 20.dp, topEnd = 22.dp, bottomEnd = 22.dp, bottomStart = 6.dp)
+            CrystalGlassSurface(
+                shape = aiShape,
+                cornerRadiusDp = 22f,
+                glass = settings.glassDock.copy(opacity = 0.28f),
+                isDark = true,
+                backdrop = wallpaperBackdrop,
+                blurredBackdrop = blurredBackdrop,
+                tintColor = if (message.isError) Color(0xFF331418) else Color(0xFF141824),
+                elevationDp = 8.dp,
+                forceEnableGlass = true,
+                modifier = Modifier.widthIn(max = 315.dp)
             ) {
-                Text(
-                    text = message.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.96f),
-                    lineHeight = 20.sp
-                )
+                Column(
+                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.96f),
+                        lineHeight = 20.sp
+                    )
 
                 val app = message.launchedApp
                 if (app != null) {
@@ -928,40 +911,33 @@ private fun AiBubbleItem(
 
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(16.dp))
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
                             .clickable { onLaunchApp(app) }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(start = 8.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         appIconBmp?.let { bmp ->
                             Image(
                                 bitmap = bmp,
                                 contentDescription = null,
-                                modifier = Modifier.size(30.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = getDisplayLabel(app),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "Нажмите, чтобы открыть",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFD6B8FF)
-                            )
-                        }
+                        Text(
+                            text = getDisplayLabel(app),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                             contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.8f)
+                            tint = Color.White.copy(alpha = 0.80f),
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 } else if (message.executedActionLabel != null) {
@@ -999,6 +975,7 @@ private fun AiBubbleItem(
                         )
                     }
                 }
+            }
             }
         }
     }

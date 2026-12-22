@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -90,7 +91,9 @@ fun FolderIconTile(
     onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
     onDragCancel: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    wallpaperBackdrop: ImageBitmap? = null,
+    blurredBackdrop: ImageBitmap? = null
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
@@ -142,71 +145,107 @@ fun FolderIconTile(
             modifier = Modifier.size(scaledSize),
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                    }
-                    .clip(iconShape)
-                    .background(
-                        if (isDropTarget) scheme.primaryContainer.copy(alpha = 0.94f)
-                        else scheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.78f else 0.88f)
-                    )
-                    .border(
-                        width = if (isDropTarget) 2.dp else 1.dp,
-                        color = if (isDropTarget) scheme.primary else Color.White.copy(alpha = if (isDark) 0.16f else 0.45f),
-                        shape = iconShape
-                    )
-                    .padding(if (settings.folderPreviewStyle == FolderPreviewStyle.COVER) 5.dp else 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                if (settings.folderPreviewStyle == FolderPreviewStyle.COVER && previewApps.isNotEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        MiniFolderAppIcon(
-                            app = previewApps.first(),
-                            iconEngine = iconEngine,
-                            settings = settings,
-                            isDark = isDark,
-                            size = scaledSize * 0.56f,
-                            modifier = Modifier.align(Alignment.TopStart)
-                        )
-                        Row(
-                            modifier = Modifier.align(Alignment.BottomEnd),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            previewApps.drop(1).take(2).forEach { miniApp ->
-                                MiniFolderAppIcon(
-                                    app = miniApp,
-                                    iconEngine = iconEngine,
-                                    settings = settings,
-                                    isDark = isDark,
-                                    size = scaledSize * 0.28f
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        for (r in 0..1) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                for (c in 0..1) {
-                                    val app = previewApps.getOrNull(r * 2 + c)
+            val useCrystal = settings.glassDock.enabled && settings.glassWidgets &&
+                (wallpaperBackdrop != null || blurredBackdrop != null) && !isDropTarget
+            val previewPadding = Modifier.padding(
+                if (settings.folderPreviewStyle == FolderPreviewStyle.COVER) 5.dp else 6.dp
+            )
+            val innerIcons: @Composable () -> Unit = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(previewPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (settings.folderPreviewStyle == FolderPreviewStyle.COVER && previewApps.isNotEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            MiniFolderAppIcon(
+                                app = previewApps.first(),
+                                iconEngine = iconEngine,
+                                settings = settings,
+                                isDark = isDark,
+                                size = scaledSize * 0.56f,
+                                modifier = Modifier.align(Alignment.TopStart)
+                            )
+                            Row(
+                                modifier = Modifier.align(Alignment.BottomEnd),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                previewApps.drop(1).take(2).forEach { miniApp ->
                                     MiniFolderAppIcon(
-                                        app = app,
+                                        app = miniApp,
                                         iconEngine = iconEngine,
                                         settings = settings,
                                         isDark = isDark,
-                                        size = (scaledSize - 18.dp) / 2f
+                                        size = scaledSize * 0.28f
                                     )
                                 }
                             }
                         }
+                    } else {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            for (r in 0..1) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    for (c in 0..1) {
+                                        val app = previewApps.getOrNull(r * 2 + c)
+                                        MiniFolderAppIcon(
+                                            app = app,
+                                            iconEngine = iconEngine,
+                                            settings = settings,
+                                            isDark = isDark,
+                                            size = (scaledSize - 18.dp) / 2f
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
+                }
+            }
+
+            if (useCrystal) {
+                CrystalGlassSurface(
+                    shape = iconShape,
+                    cornerRadiusDp = 16f,
+                    glass = settings.glassDock,
+                    isDark = isDark,
+                    backdrop = wallpaperBackdrop,
+                    blurredBackdrop = blurredBackdrop,
+                    tintColor = if (isDark) Color(0xFF141824) else Color.White,
+                    elevationDp = 4.dp,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                ) {
+                    innerIcons()
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .clip(iconShape)
+                        .background(
+                            if (isDropTarget) scheme.primaryContainer.copy(alpha = 0.94f)
+                            else scheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.78f else 0.88f)
+                        )
+                        .border(
+                            width = if (isDropTarget) 2.dp else 1.dp,
+                            color = if (isDropTarget) scheme.primary else Color.White.copy(alpha = if (isDark) 0.16f else 0.45f),
+                            shape = iconShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    innerIcons()
                 }
             }
 
@@ -322,7 +361,9 @@ fun FolderModalOverlay(
     onDragApp: (Offset) -> Unit,
     onDragAppEnd: () -> Unit,
     onDragAppCancel: () -> Unit,
-    onRequestAddApp: () -> Unit
+    onRequestAddApp: () -> Unit,
+    wallpaperBackdrop: ImageBitmap? = null,
+    blurredBackdrop: ImageBitmap? = null
 ) {
     if (folder == null) return
 
@@ -380,20 +421,16 @@ fun FolderModalOverlay(
             )
         )
 
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .border(1.dp, folderRim, RoundedCornerShape(32.dp))
-                .onGloballyPositioned { onCardBoundsChanged(it.boundsInWindow()) }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {}
-                ),
-            shape = RoundedCornerShape(32.dp),
-            color = folderBg,
-            tonalElevation = 8.dp
+        val useCrystalModal = settings.glassWidgets && (wallpaperBackdrop != null || blurredBackdrop != null)
+        FolderModalContainer(
+            useCrystal = useCrystalModal,
+            settings = settings,
+            isDark = isDark,
+            wallpaperBackdrop = wallpaperBackdrop,
+            blurredBackdrop = blurredBackdrop,
+            folderBg = folderBg,
+            folderRim = folderRim,
+            onBoundsChanged = onCardBoundsChanged
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Row(
@@ -518,6 +555,55 @@ fun FolderModalOverlay(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun FolderModalContainer(
+    useCrystal: Boolean,
+    settings: LauncherSettings,
+    isDark: Boolean,
+    wallpaperBackdrop: ImageBitmap?,
+    blurredBackdrop: ImageBitmap?,
+    folderBg: Color,
+    folderRim: Brush,
+    onBoundsChanged: (androidx.compose.ui.geometry.Rect?) -> Unit,
+    content: @Composable () -> Unit
+) {
+    val cardModifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 24.dp)
+        .onGloballyPositioned { onBoundsChanged(it.boundsInWindow()) }
+        .clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = {}
+        )
+
+    if (useCrystal) {
+        CrystalGlassSurface(
+            shape = RoundedCornerShape(32.dp),
+            cornerRadiusDp = 32f,
+            glass = settings.glassDock,
+            isDark = isDark,
+            backdrop = wallpaperBackdrop,
+            blurredBackdrop = blurredBackdrop,
+            tintColor = if (isDark) Color(0xFF141824) else Color.White,
+            elevationDp = 18.dp,
+            forceEnableGlass = true,
+            modifier = cardModifier
+        ) {
+            content()
+        }
+    } else {
+        Surface(
+            modifier = cardModifier.border(1.dp, folderRim, RoundedCornerShape(32.dp)),
+            shape = RoundedCornerShape(32.dp),
+            color = folderBg,
+            tonalElevation = 8.dp
+        ) {
+            content()
         }
     }
 }

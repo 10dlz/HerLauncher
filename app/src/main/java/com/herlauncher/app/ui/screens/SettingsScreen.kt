@@ -85,6 +85,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -419,70 +421,106 @@ private fun PixelSettingsMainScreen(
     var searchQuery by remember { mutableStateOf("") }
 
     data class SettingEntry(
+        val group: Int,
         val icon: ImageVector,
+        val badgeColor: Color,
+        val iconTint: Color,
         val title: String,
         val subtitle: String,
         val onClick: () -> Unit
     )
 
-    val entries = remember(onNavigate, onOpenWidgets, appVersionName) {
+    val entries = remember(onNavigate, onOpenWidgets, appVersionName, scheme) {
         listOf(
+            // Group 0: Внешний вид
             SettingEntry(
+                group = 0,
                 icon = Icons.Outlined.Palette,
+                badgeColor = scheme.primaryContainer,
+                iconTint = scheme.onPrimaryContainer,
                 title = "Обои и стиль",
-                subtitle = "Пресеты, цвета, жидкое стекло, значки",
+                subtitle = "Пресеты, цвета, два стекла и формы",
                 onClick = { onNavigate(SettingsPage.WALLPAPER_STYLE) }
             ),
             SettingEntry(
-                icon = Icons.Outlined.AutoAwesome,
-                title = "Котик HerMax · ИИ-ассистент",
-                subtitle = "Qwen 3.5, пробный ИИ и свой API-ключ",
-                onClick = { onNavigate(SettingsPage.AI_ASSISTANT) }
-            ),
-            SettingEntry(
-                icon = Icons.Outlined.Animation,
-                title = "Анимации",
-                subtitle = "Открытие и возврат приложений 120 Гц",
-                onClick = { onNavigate(SettingsPage.ANIMATIONS) }
-            ),
-            SettingEntry(
-                icon = Icons.Outlined.Home,
-                title = "Главный экран и жесты",
-                subtitle = "Самое главное, свайпы, блокировка",
-                onClick = { onNavigate(SettingsPage.HOME_GESTURES) }
-            ),
-            SettingEntry(
-                icon = Icons.Outlined.Notifications,
-                title = "Уведомления",
-                subtitle = "Точки на значках и превью в меню",
-                onClick = { onNavigate(SettingsPage.NOTIFICATIONS) }
-            ),
-            SettingEntry(
+                group = 0,
                 icon = Icons.Outlined.Apps,
+                badgeColor = scheme.secondaryContainer,
+                iconTint = scheme.onSecondaryContainer,
                 title = "Наборы значков",
                 subtitle = "Сторонние Icon Packs",
                 onClick = { onNavigate(SettingsPage.ICON_PACKS) }
             ),
             SettingEntry(
+                group = 0,
+                icon = Icons.Outlined.Animation,
+                badgeColor = scheme.tertiaryContainer,
+                iconTint = scheme.onTertiaryContainer,
+                title = "Анимации",
+                subtitle = "Плавное открытие и возврат 120 Гц",
+                onClick = { onNavigate(SettingsPage.ANIMATIONS) }
+            ),
+            // Group 1: Рабочий стол и меню
+            SettingEntry(
+                group = 1,
+                icon = Icons.Outlined.Home,
+                badgeColor = scheme.primaryContainer,
+                iconTint = scheme.onPrimaryContainer,
+                title = "Главный экран и жесты",
+                subtitle = "Глава, свайпы, блокировка, лента",
+                onClick = { onNavigate(SettingsPage.HOME_GESTURES) }
+            ),
+            SettingEntry(
+                group = 1,
                 icon = Icons.Outlined.Visibility,
+                badgeColor = scheme.secondaryContainer,
+                iconTint = scheme.onSecondaryContainer,
                 title = "Меню приложений",
                 subtitle = "Колонки, рекомендации, скрытые",
                 onClick = { onNavigate(SettingsPage.DRAWER_HIDDEN) }
             ),
             SettingEntry(
+                group = 1,
+                icon = Icons.Outlined.Notifications,
+                badgeColor = scheme.tertiaryContainer,
+                iconTint = scheme.onTertiaryContainer,
+                title = "Уведомления",
+                subtitle = "Точки на значках и превью в меню",
+                onClick = { onNavigate(SettingsPage.NOTIFICATIONS) }
+            ),
+            SettingEntry(
+                group = 1,
                 icon = Icons.Outlined.Widgets,
+                badgeColor = scheme.primaryContainer,
+                iconTint = scheme.onPrimaryContainer,
                 title = "Виджеты",
                 subtitle = "Встроенные и системные виджеты",
                 onClick = onOpenWidgets
             ),
+            // Group 2: ИИ и система
             SettingEntry(
+                group = 2,
+                icon = Icons.Outlined.AutoAwesome,
+                badgeColor = scheme.tertiaryContainer,
+                iconTint = scheme.onTertiaryContainer,
+                title = "Котик HerMax · ИИ-ассистент",
+                subtitle = "Qwen 3.5, пробный ИИ и свой API-ключ",
+                onClick = { onNavigate(SettingsPage.AI_ASSISTANT) }
+            ),
+            SettingEntry(
+                group = 2,
                 icon = Icons.Outlined.Backup,
+                badgeColor = scheme.secondaryContainer,
+                iconTint = scheme.onSecondaryContainer,
                 title = "Резервная копия",
                 subtitle = "JSON-бэкап и сброс сетки",
                 onClick = { onNavigate(SettingsPage.BACKUP) }
             ),
             SettingEntry(
+                group = 2,
                 icon = Icons.Outlined.Info,
+                badgeColor = scheme.surfaceContainerHighest,
+                iconTint = scheme.onSurface,
                 title = "О приложении",
                 subtitle = "v$appVersionName · HerStore и GitHub",
                 onClick = { onNavigate(SettingsPage.ABOUT) }
@@ -498,14 +536,16 @@ private fun PixelSettingsMainScreen(
         }
     }
 
+    val canvasBg = if (isDark) Color(0xFF0E1016) else scheme.surfaceContainer
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(scheme.surface)
+            .background(canvasBg)
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 18.dp)
     ) {
         Row(
             modifier = Modifier
@@ -522,88 +562,156 @@ private fun PixelSettingsMainScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         Text(
             text = "Настройки",
             style = MaterialTheme.typography.headlineLarge.copy(
-                fontSize = 36.sp,
-                fontWeight = FontWeight.Normal
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.6).sp
             ),
             color = scheme.onSurface
         )
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-        val bannerBg = MonetColorEngine.bannerContainerColor(scheme, isDark)
-        val bannerFg = MonetColorEngine.onBannerContainerColor(scheme, isDark)
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = bannerBg,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(28.dp))
-                .clickable {
-                    if (!isDefaultHome) onLaunchDefaultHome()
-                    else onNavigate(SettingsPage.WALLPAPER_STYLE)
-                }
-        ) {
-            Row(
+        if (!isDefaultHome) {
+            val bannerBg = MonetColorEngine.bannerContainerColor(scheme, isDark)
+            val bannerFg = MonetColorEngine.onBannerContainerColor(scheme, isDark)
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = bannerBg,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .clickable(onClick = onLaunchDefaultHome)
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.PhoneAndroid,
-                    contentDescription = null,
-                    tint = bannerFg,
-                    modifier = Modifier.size(26.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (!isDefaultHome) "Завершите настройку" else "HerLauncher",
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
-                        color = bannerFg
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = if (!isDefaultHome) "Выбрать главным экраном" else "Обои, жидкое стекло и значки",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = bannerFg.copy(alpha = 0.86f)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(bannerFg.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PhoneAndroid,
+                            contentDescription = null,
+                            tint = bannerFg,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Завершите настройку",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = bannerFg
+                        )
+                        Text(
+                            text = "Выбрать HerLauncher главным экраном",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = bannerFg.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+            }
+        } else {
+            // Expressive M3 Hero Card: Котик HerMax ИИ Spotlight
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = scheme.primaryContainer,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(26.dp))
+                    .clickable { onNavigate(SettingsPage.AI_ASSISTANT) }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    scheme.primaryContainer,
+                                    scheme.tertiaryContainer.copy(alpha = 0.85f)
+                                )
+                            )
+                        )
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(scheme.surface.copy(alpha = 0.35f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.cat_hermax_main),
+                            contentDescription = "Котик HerMax",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Котик HerMax · ИИ",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = scheme.onPrimaryContainer
+                        )
+                        Text(
+                            text = "Qwen 3.5 · Пробный ИИ и ключ",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onPrimaryContainer.copy(alpha = 0.80f)
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = scheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         Surface(
             shape = CircleShape,
-            color = scheme.surfaceContainerHigh,
+            color = scheme.surfaceContainerLowest,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
+                .height(48.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 18.dp),
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Search,
                     contentDescription = null,
                     tint = scheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Box(modifier = Modifier.weight(1f)) {
                     if (searchQuery.isEmpty()) {
                         Text(
                             text = "Поиск по настройкам",
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = scheme.onSurfaceVariant
                         )
                     }
@@ -611,7 +719,7 @@ private fun PixelSettingsMainScreen(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
                         cursorBrush = SolidColor(scheme.primary),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -619,44 +727,98 @@ private fun PixelSettingsMainScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-        filtered.forEach { entry ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .clickable(onClick = entry.onClick)
-                    .padding(horizontal = 8.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(18.dp)
-            ) {
-                Icon(
-                    imageVector = entry.icon,
-                    contentDescription = null,
-                    tint = scheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = entry.title,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Normal
-                        ),
-                        color = scheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = entry.subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant
-                    )
-                }
+        val groups = remember(filtered, searchQuery) {
+            if (searchQuery.isNotBlank()) {
+                if (filtered.isEmpty()) emptyList() else listOf(null to filtered)
+            } else {
+                listOf(
+                    "Оформление" to filtered.filter { it.group == 0 },
+                    "Рабочий стол" to filtered.filter { it.group == 1 },
+                    "Система и ИИ" to filtered.filter { it.group == 2 }
+                ).filter { it.second.isNotEmpty() }
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        val itemCardColor = if (isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest
+
+        groups.forEachIndexed { groupIndex, (header, items) ->
+            if (header != null) {
+                Text(
+                    text = header,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = scheme.primary,
+                    modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                items.forEachIndexed { idx, entry ->
+                    val topR = if (idx == 0) 22.dp else 6.dp
+                    val botR = if (idx == items.lastIndex) 22.dp else 6.dp
+                    val segShape = RoundedCornerShape(
+                        topStart = topR,
+                        topEnd = topR,
+                        bottomStart = botR,
+                        bottomEnd = botR
+                    )
+
+                    Surface(
+                        shape = segShape,
+                        color = itemCardColor,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(segShape)
+                            .clickable(onClick = entry.onClick)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(entry.badgeColor),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = entry.icon,
+                                    contentDescription = null,
+                                    tint = entry.iconTint,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.title,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 16.sp
+                                    ),
+                                    color = scheme.onSurface
+                                )
+                                Text(
+                                    text = entry.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (groupIndex < groups.lastIndex) {
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+
+        Spacer(modifier = Modifier.height(26.dp))
     }
 }
 

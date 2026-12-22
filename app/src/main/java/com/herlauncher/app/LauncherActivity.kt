@@ -204,6 +204,7 @@ private fun HerLauncherRoot(
     val wallpaperSeeds by viewModel.wallpaperSeeds.collectAsState()
     val effectiveSeedArgb by viewModel.effectiveSeedArgb.collectAsState()
     val wallpaperBackdrop by viewModel.wallpaperBackdropBitmap.collectAsState()
+    val opticalBackdrop by viewModel.opticalBackdropBitmap.collectAsState()
     val blurredBackdrop by viewModel.blurredBackdropBitmap.collectAsState()
     val iconPacks by viewModel.iconPacks.collectAsState()
     val weather by viewModel.weather.collectAsState()
@@ -1153,6 +1154,7 @@ private fun HerLauncherRoot(
                     currentPageChanged = { currentHomePage = it },
                     onScrollPositionChanged = { pagerScrollPosition = it },
                     screenWidthPx = screenWidthPx,
+                    wallpaperBackdrop = opticalBackdrop,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -1224,7 +1226,9 @@ private fun HerLauncherRoot(
                             spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
                         )
                     }
-                }
+                },
+                wallpaperBackdrop = opticalBackdrop,
+                blurredBackdrop = blurredBackdrop
             )
 
             // Folder Expand Modal
@@ -1262,7 +1266,9 @@ private fun HerLauncherRoot(
                 onDragAppCancel = onDragCancel,
                 onRequestAddApp = {
                     activeFolder?.let { addAppToFolderId = it.id }
-                }
+                },
+                wallpaperBackdrop = opticalBackdrop,
+                blurredBackdrop = blurredBackdrop
             )
 
             // Expanded Pixel Settings & Liquid Glass Wallpaper & Style Overlay
@@ -1300,7 +1306,9 @@ private fun HerLauncherRoot(
                     runCatching { speechRecognizer?.cancel() }
                     showAiAssistant = false
                     activeSettingsPage = SettingsPage.AI_ASSISTANT
-                }
+                },
+                wallpaperBackdrop = opticalBackdrop,
+                blurredBackdrop = blurredBackdrop
             )
 
             // Expanded Pixel Settings & Liquid Glass Wallpaper & Style Overlay
@@ -1324,7 +1332,7 @@ private fun HerLauncherRoot(
                         allApps = allApps,
                         iconPacks = iconPacks,
                         wallpaperSeeds = wallpaperSeeds,
-                        wallpaperBackdrop = wallpaperBackdrop,
+                        wallpaperBackdrop = opticalBackdrop,
                         blurredBackdrop = blurredBackdrop,
                         getDisplayLabel = viewModel::getDisplayLabel,
                         onRequestDefaultHomeIntent = viewModel::openDefaultHomeSelector,
