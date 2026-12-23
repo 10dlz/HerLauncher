@@ -35,16 +35,20 @@ import com.herlauncher.app.model.PaletteStyle
 import com.herlauncher.app.model.SwipeDownAction
 import com.herlauncher.app.model.ThemeMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "her_launcher_prefs")
@@ -136,6 +140,7 @@ class LayoutStore(private val context: Context) {
     }
 
     private val layoutFile = File(context.filesDir, "her_layout.json")
+    private val saveMutex = Mutex()
     private val _layout = MutableStateFlow<LauncherLayout?>(null)
     val layout: StateFlow<LauncherLayout?> = _layout.asStateFlow()
 
@@ -361,9 +366,24 @@ class LayoutStore(private val context: Context) {
         parsed
     }
 
-    suspend fun saveLayout(newLayout: LauncherLayout) = withContext(Dispatchers.IO) {
+    fun updateMemoryLayout(newLayout: LauncherLayout) {
         _layout.value = newLayout
-        saveLayoutInternal(newLayout)
+    }
+
+    suspend fun flushLayoutToDisk() = withContext(Dispatchers.IO + NonCancellable) {
+        saveMutex.withLock {
+            val snapshot = _layout.value ?: return@withLock
+            saveLayoutInternal(snapshot)
+        }
+    }
+
+    suspend fun saveLayout(newLayout: LauncherLayout) {
+        _layout.value = newLayout
+        withContext(Dispatchers.IO + NonCancellable) {
+            saveMutex.withLock {
+                saveLayoutInternal(_layout.value ?: newLayout)
+            }
+        }
     }
 
     suspend fun resetLayout(availableApps: List<AppInfo>): LauncherLayout = withContext(Dispatchers.IO) {
@@ -592,9 +612,22 @@ class LayoutStore(private val context: Context) {
 
     private fun saveLayoutInternal(layout: LauncherLayout) {
         runCatching {
+            val bytes = encodeLayout(layout).toByteArray(Charsets.UTF_8)
+            context.filesDir.mkdirs()
             val tmp = File(context.filesDir, "her_layout.tmp")
-            tmp.writeText(encodeLayout(layout))
-            tmp.renameTo(layoutFile)
+            FileOutputStream(tmp).use { fos ->
+                fos.write(bytes)
+                fos.flush()
+                runCatching { fos.fd.sync() }
+            }
+            if (!tmp.renameTo(layoutFile)) {
+                FileOutputStream(layoutFile).use { fos ->
+                    fos.write(bytes)
+                    fos.flush()
+                    runCatching { fos.fd.sync() }
+                }
+                tmp.delete()
+            }
         }
     }
 

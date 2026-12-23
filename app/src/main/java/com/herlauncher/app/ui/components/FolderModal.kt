@@ -45,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -120,7 +122,12 @@ fun FolderIconTile(
     val previewApps = remember(folder.appKeys, appMap) {
         folder.appKeys.mapNotNull { appMap[it] }.take(if (folder.isLarge) 7 else 4)
     }
-    val tileWindowTopLeft = remember { arrayOf(Offset.Zero) }
+    var tileLayoutCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val latestOnOpen by rememberUpdatedState(onOpen)
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDrag by rememberUpdatedState(onDrag)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
 
     if (folder.isLarge) {
         val largeShape = RoundedCornerShape(28.dp)
@@ -286,24 +293,30 @@ fun FolderIconTile(
                     scaleX = scale
                     scaleY = scale
                 }
-                .onGloballyPositioned { tileWindowTopLeft[0] = it.boundsInWindow().topLeft }
+                .onGloballyPositioned { tileLayoutCoords = it }
                 .clickable(
                     interactionSource = interactionSource,
                     indication = null,
-                    onClick = onOpen
+                    onClick = { latestOnOpen() }
                 )
                 .pointerInput(folder.id) {
                     detectDragGesturesAfterLongPress(
                         onDragStart = { localOffset ->
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onDragStart(tileWindowTopLeft[0] + localOffset)
+                            val coords = tileLayoutCoords
+                            val windowPos = if (coords != null && coords.isAttached) {
+                                coords.localToWindow(localOffset)
+                            } else {
+                                localOffset
+                            }
+                            latestOnDragStart(windowPos)
                         },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            onDrag(dragAmount)
+                            latestOnDrag(dragAmount)
                         },
-                        onDragEnd = onDragEnd,
-                        onDragCancel = onDragCancel
+                        onDragEnd = { latestOnDragEnd() },
+                        onDragCancel = { latestOnDragCancel() }
                     )
                 }
         ) {
@@ -347,24 +360,30 @@ fun FolderIconTile(
     Column(
         modifier = modifier
             .graphicsLayer { alpha = if (isHiddenForDrag) 0f else 1f }
-            .onGloballyPositioned { tileWindowTopLeft[0] = it.boundsInWindow().topLeft }
+            .onGloballyPositioned { tileLayoutCoords = it }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onOpen
+                onClick = { latestOnOpen() }
             )
             .pointerInput(folder.id) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { localOffset ->
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onDragStart(tileWindowTopLeft[0] + localOffset)
+                        val coords = tileLayoutCoords
+                        val windowPos = if (coords != null && coords.isAttached) {
+                            coords.localToWindow(localOffset)
+                        } else {
+                            localOffset
+                        }
+                        latestOnDragStart(windowPos)
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        onDrag(dragAmount)
+                        latestOnDrag(dragAmount)
                     },
-                    onDragEnd = onDragEnd,
-                    onDragCancel = onDragCancel
+                    onDragEnd = { latestOnDragEnd() },
+                    onDragCancel = { latestOnDragCancel() }
                 )
             },
         horizontalAlignment = Alignment.CenterHorizontally,

@@ -61,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +74,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -97,6 +99,7 @@ import com.herlauncher.app.model.LauncherSettings
 import com.herlauncher.app.model.PageTransitionStyle
 import com.herlauncher.app.model.SwipeDownAction
 import com.herlauncher.app.service.AppNotificationBadge
+import com.herlauncher.app.model.computeDragEdgeDirection
 import kotlinx.coroutines.delay
 import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
@@ -193,17 +196,35 @@ fun HomeScreen(
         }
     }
 
-    val pointerX = dragSession?.pointerRootOffset?.x
-    val edgeThresholdPx = with(LocalDensity.current) { 46.dp.toPx() }
-    LaunchedEffect(isDragging, pointerX, pagerState.currentPage, totalPages, smartOffset) {
-        if (!isDragging || pointerX == null) return@LaunchedEffect
-        val cur = pagerState.currentPage
-        if (pointerX < edgeThresholdPx && cur > smartOffset) {
-            delay(520L)
-            pagerState.animateScrollToPage(cur - 1)
-        } else if (pointerX > screenWidthPx - edgeThresholdPx && cur < totalPages - 1) {
-            delay(520L)
-            pagerState.animateScrollToPage(cur + 1)
+    val density = LocalDensity.current
+    val latestPointerX by rememberUpdatedState(dragSession?.pointerRootOffset?.x)
+    val edgeThresholdPx = with(density) { 52.dp.toPx() }
+    LaunchedEffect(isDragging, totalPages, smartOffset, screenWidthPx) {
+        if (!isDragging) return@LaunchedEffect
+        var activeEdge = 0
+        var edgeEnteredAtMs = 0L
+        while (true) {
+            val cur = pagerState.currentPage
+            val desiredEdge = computeDragEdgeDirection(
+                pointerX = latestPointerX,
+                screenWidthPx = screenWidthPx,
+                edgeThresholdPx = edgeThresholdPx,
+                currentPage = cur,
+                smartOffset = smartOffset,
+                totalPages = totalPages
+            )
+            val now = android.os.SystemClock.uptimeMillis()
+            if (desiredEdge != activeEdge) {
+                activeEdge = desiredEdge
+                edgeEnteredAtMs = now
+            } else if (activeEdge != 0 && !pagerState.isScrollInProgress && (now - edgeEnteredAtMs) >= 420L) {
+                val targetPage = (cur + activeEdge).coerceIn(smartOffset, totalPages - 1)
+                if (targetPage != cur) {
+                    pagerState.animateScrollToPage(targetPage)
+                    edgeEnteredAtMs = android.os.SystemClock.uptimeMillis() + 180L
+                }
+            }
+            delay(32L)
         }
     }
 
@@ -251,8 +272,9 @@ fun HomeScreen(
         }
     }
 
-    val density = LocalDensity.current
     val debugCellPx = with(density) { 16.dp.toPx() }
+    val gridPadHPx = with(density) { 12.dp.toPx() }
+    val gridPadVPx = with(density) { 6.dp.toPx() }
     var bgBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -271,11 +293,12 @@ fun HomeScreen(
             }
         }
 
+        val hasActiveDrag = dragSession != null
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(settings.swipeDownAction, isDragging, resizingItemId, onDesktopPage) {
-                if (isDragging || resizingItemId != null || !onDesktopPage) return@pointerInput
+                .pointerInput(settings.swipeDownAction, hasActiveDrag, resizingItemId, onDesktopPage) {
+                if (hasActiveDrag || resizingItemId != null || !onDesktopPage) return@pointerInput
                 var totalDragY = 0f
                 detectVerticalDragGestures(
                     onDragStart = { totalDragY = 0f },
@@ -368,10 +391,23 @@ fun HomeScreen(
             // Smart Feed (-1) + Desktop Pages
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = !isDragging && resizingItemId == null,
+                userScrollEnabled = dragSession == null && resizingItemId == null,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInWindow()
+                        if (b.width > gridPadHPx * 2f && b.height > gridPadVPx * 2f) {
+                            onRegisterGridBounds(
+                                androidx.compose.ui.geometry.Rect(
+                                    left = b.left + gridPadHPx,
+                                    top = b.top + gridPadVPx,
+                                    right = b.right - gridPadHPx,
+                                    bottom = b.bottom - gridPadVPx
+                                )
+                            )
+                        }
+                    }
             ) { pagerIndex ->
                 if (settings.enableSmartFeedPage && pagerIndex == 0) {
                     SmartFeedPage(
@@ -447,7 +483,7 @@ fun HomeScreen(
                         hoverCell = hoverCell,
                         mergeTargetId = mergeTargetId,
                         folderDropTargetId = folderDropTargetId,
-                        onGridPositioned = { if (pagerIndex == pagerState.currentPage) onRegisterGridBounds(it) },
+                        onGridPositioned = {},
                         getDisplayLabel = getDisplayLabel,
                         onLaunchApp = onLaunchApp,
                         onLaunchPinnedShortcut = onLaunchPinnedShortcut,
@@ -1050,26 +1086,41 @@ private fun SystemWidgetHostTile(
     val hostView: AppWidgetHostView? = remember(widget.appWidgetId) {
         controller.createHostView(widget.appWidgetId)
     }
-    val boxOrigin = remember { arrayOf(Offset.Zero) }
+    var boxLayoutCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDrag by rememberUpdatedState(onDrag)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = if (isHiddenForDrag) 0f else 1f }
             .clip(RoundedCornerShape(24.dp))
-            .onGloballyPositioned { boxOrigin[0] = it.boundsInWindow().topLeft }
+            .onGloballyPositioned { boxLayoutCoords = it }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
             .pointerInput(widget.id) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { localOffset ->
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onDragStart(boxOrigin[0] + localOffset)
+                        val coords = boxLayoutCoords
+                        val windowPos = if (coords != null && coords.isAttached) {
+                            coords.localToWindow(localOffset)
+                        } else {
+                            localOffset
+                        }
+                        latestOnDragStart(windowPos)
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        onDrag(dragAmount)
+                        latestOnDrag(dragAmount)
                     },
-                    onDragEnd = onDragEnd,
-                    onDragCancel = onDragCancel
+                    onDragEnd = { latestOnDragEnd() },
+                    onDragCancel = { latestOnDragCancel() }
                 )
             }
     ) {

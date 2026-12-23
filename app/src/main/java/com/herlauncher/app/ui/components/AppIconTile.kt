@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -122,7 +124,14 @@ fun AppIconTile(
     }
 
     val boundsRef = remember { arrayOfNulls<Rect>(1) }
-    val tileWindowTopLeft = remember { arrayOf(Offset.Zero) }
+    var tileLayoutCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val latestOnLaunch by rememberUpdatedState(onLaunch)
+    val latestOnSwipeUp by rememberUpdatedState(onSwipeUp)
+    val latestOnLongPress by rememberUpdatedState(onLongPress)
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDrag by rememberUpdatedState(onDrag)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
     val customUri = settings.customIconUriByKey[app.key]
     val cacheKey = iconEngine.buildCacheKey(
         appKey = app.key,
@@ -160,15 +169,14 @@ fun AppIconTile(
 
     val gestureModifier = Modifier
         .onGloballyPositioned { coords ->
-            val b = coords.boundsInWindow()
-            tileWindowTopLeft[0] = b.topLeft
+            tileLayoutCoords = coords
         }
         .clickable(
             interactionSource = interactionSource,
             indication = null,
             onClick = {
                 launchPop = true
-                onLaunch(hostView, boundsRef[0])
+                latestOnLaunch(hostView, boundsRef[0])
             }
         )
         .then(
@@ -188,7 +196,7 @@ fun AppIconTile(
                                 triggered = true
                                 ch.consume()
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onSwipeUp()
+                                latestOnSwipeUp?.invoke()
                                 break
                             }
                         }
@@ -198,26 +206,32 @@ fun AppIconTile(
         )
         .then(
             if (enableDrag && onDragStart != null && onDrag != null && onDragEnd != null) {
-                Modifier.pointerInput(app.key) {
+                Modifier.pointerInput(app.key, enableDrag) {
                     detectDragGesturesAfterLongPress(
                         onDragStart = { localOffset ->
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onDragStart(tileWindowTopLeft[0] + localOffset)
+                            val coords = tileLayoutCoords
+                            val windowPos = if (coords != null && coords.isAttached) {
+                                coords.localToWindow(localOffset)
+                            } else {
+                                localOffset
+                            }
+                            latestOnDragStart?.invoke(windowPos)
                         },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            onDrag(dragAmount)
+                            latestOnDrag?.invoke(dragAmount)
                         },
-                        onDragEnd = onDragEnd,
-                        onDragCancel = { onDragCancel?.invoke() }
+                        onDragEnd = { latestOnDragEnd?.invoke() },
+                        onDragCancel = { latestOnDragCancel?.invoke() }
                     )
                 }
             } else if (onLongPress != null) {
-                Modifier.pointerInput(app.key) {
+                Modifier.pointerInput(app.key, enableDrag) {
                     detectDragGesturesAfterLongPress(
                         onDragStart = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onLongPress()
+                            latestOnLongPress?.invoke()
                         },
                         onDrag = { _, _ -> },
                         onDragEnd = {},
@@ -409,30 +423,41 @@ fun PinnedShortcutTile(
             runCatching { BitmapFactory.decodeFile(p)?.asImageBitmap() }.getOrNull()
         }
     }
-    val tileWindowTopLeft = remember { arrayOf(Offset.Zero) }
+    var tileLayoutCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val boundsRef = remember { arrayOfNulls<Rect>(1) }
+    val latestOnLaunch by rememberUpdatedState(onLaunch)
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDrag by rememberUpdatedState(onDrag)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
 
     Column(
         modifier = modifier
             .graphicsLayer { alpha = if (isHiddenForDrag) 0f else 1f }
-            .onGloballyPositioned { tileWindowTopLeft[0] = it.boundsInWindow().topLeft }
+            .onGloballyPositioned { tileLayoutCoords = it }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = { onLaunch(boundsRef[0]) }
+                onClick = { latestOnLaunch(boundsRef[0]) }
             )
             .pointerInput(shortcut.id) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { localOffset ->
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onDragStart(tileWindowTopLeft[0] + localOffset)
+                        val coords = tileLayoutCoords
+                        val windowPos = if (coords != null && coords.isAttached) {
+                            coords.localToWindow(localOffset)
+                        } else {
+                            localOffset
+                        }
+                        latestOnDragStart(windowPos)
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        onDrag(dragAmount)
+                        latestOnDrag(dragAmount)
                     },
-                    onDragEnd = onDragEnd,
-                    onDragCancel = onDragCancel
+                    onDragEnd = { latestOnDragEnd() },
+                    onDragCancel = { latestOnDragCancel() }
                 )
             },
         horizontalAlignment = Alignment.CenterHorizontally,

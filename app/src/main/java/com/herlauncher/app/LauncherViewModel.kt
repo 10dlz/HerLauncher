@@ -51,6 +51,7 @@ import com.herlauncher.app.model.GlassDockSettings
 import com.herlauncher.app.model.GlassStyle
 import com.herlauncher.app.model.HomeHeaderStyle
 import com.herlauncher.app.model.HomeItem
+import com.herlauncher.app.model.HomeLayoutReducer
 import com.herlauncher.app.model.IconPackInfo
 import com.herlauncher.app.model.IconShape
 import com.herlauncher.app.model.IconThemeMode
@@ -67,6 +68,7 @@ import com.herlauncher.app.service.AppNotificationBadge
 import com.herlauncher.app.service.HerLockAccessibilityService
 import com.herlauncher.app.service.HerNotificationListenerService
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -202,6 +204,20 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         refreshIconPacks()
         refreshDefaultHomeStatus()
         refreshAiTrialStatus()
+    }
+
+    private inline fun updateLayout(
+        transform: (LauncherLayout, LauncherSettings) -> LauncherLayout?
+    ): LauncherLayout? {
+        val current = _layout.value
+        val prefs = settings.value
+        val updated = transform(current, prefs) ?: return null
+        _layout.value = updated
+        layoutStore.updateMemoryLayout(updated)
+        viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+            layoutStore.flushLayoutToDisk()
+        }
+        return updated
     }
 
     fun refreshDeviceSnapshot() {
@@ -528,140 +544,31 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun removeHomeItem(itemId: String) {
-        viewModelScope.launch {
-            val current = _layout.value
+        updateLayout { current, _ ->
             val removed = current.items.firstOrNull { it.id == itemId }
             if (removed is HomeItem.SystemWidget) {
                 systemWidgetController.deleteWidgetId(removed.appWidgetId)
             }
-            val updated = current.copy(items = current.items.filterNot { it.id == itemId })
-            _layout.value = updated
-            layoutStore.saveLayout(updated)
+            current.copy(items = current.items.filterNot { it.id == itemId })
         }
     }
 
     fun moveHomeItem(itemId: String, newPage: Int, newRow: Int, newCol: Int) {
-        viewModelScope.launch {
-            val current = _layout.value
-            val prefs = settings.value
-            val moving = current.items.firstOrNull { it.id == itemId } ?: return@launch
-            val clampedRow = newRow.coerceIn(0, (prefs.gridRows - moving.spanY).coerceAtLeast(0))
-            val clampedCol = newCol.coerceIn(0, (prefs.gridColumns - moving.spanX).coerceAtLeast(0))
-
-            // Check if dropping a 1x1 app onto another 1x1 app or folder (any cell of 2x2 large folder) -> merge!
-            if (moving is HomeItem.AppShortcut) {
-                val target = current.items.firstOrNull {
-                    it.id != itemId && it.page == newPage &&
-                        clampedRow in it.row until (it.row + it.spanY) &&
-                        clampedCol in it.col until (it.col + it.spanX)
-                }
-                if (target is HomeItem.AppShortcut) {
-                    val folder = HomeItem.FolderItem(
-                        id = UUID.randomUUID().toString(),
-                        page = newPage,
-                        row = clampedRow,
-                        col = clampedCol,
-                        title = "Папка",
-                        appKeys = listOf(target.componentKey, moving.componentKey)
-                    )
-                    val remaining = current.items.filterNot { it.id == itemId || it.id == target.id }
-                    val updated = current.copy(items = remaining + folder)
-                    _layout.value = updated
-                    layoutStore.saveLayout(updated)
-                    return@launch
-                } else if (target is HomeItem.FolderItem) {
-                    val updatedFolder = target.copy(appKeys = (target.appKeys + moving.componentKey).distinct())
-                    val remaining = current.items.filterNot { it.id == itemId }.map {
-                        if (it.id == target.id) updatedFolder else it
-                    }
-                    val updated = current.copy(items = remaining)
-                    _layout.value = updated
-                    layoutStore.saveLayout(updated)
-                    return@launch
-                }
-            }
-
-            if (moving.spanX > 1 || moving.spanY > 1) {
-                val overlapsOther = current.items.any { other ->
-                    other.id != itemId && other.page == newPage &&
-                        clampedRow < other.row + other.spanY &&
-                        clampedRow + moving.spanY > other.row &&
-                        clampedCol < other.col + other.spanX &&
-                        clampedCol + moving.spanX > other.col
-                }
-                val (destRow, destCol) = if (!overlapsOther) {
-                    clampedRow to clampedCol
-                } else {
-                    val layoutWithoutMoving = current.copy(items = current.items.filterNot { it.id == itemId })
-                    findFreeRectOnPage(
-                        layoutWithoutMoving,
-                        newPage,
-                        prefs.gridColumns,
-                        prefs.gridRows,
-                        moving.spanX,
-                        moving.spanY
-                    ) ?: return@launch
-                }
-                val updatedItems = current.items.map { item ->
-                    if (item.id == itemId) relocateItem(item, newPage, destRow, destCol) else item
-                }
-                val updated = current.copy(
-                    pageCount = maxOf(current.pageCount, newPage + 1),
-                    items = updatedItems
-                )
-                _layout.value = updated
-                layoutStore.saveLayout(updated)
-                return@launch
-            }
-
-            // If target cell is occupied by a single item, swap positions cleanly
-            val occupant = current.items.firstOrNull {
-                it.id != itemId && it.page == newPage &&
-                    clampedRow in it.row until (it.row + it.spanY) &&
-                    clampedCol in it.col until (it.col + it.spanX)
-            }
-            if (occupant != null && (occupant.spanX > 1 || occupant.spanY > 1)) {
-                val free = findFreeRectOnPage(current, newPage, prefs.gridColumns, prefs.gridRows, 1, 1)
-                    ?: return@launch
-                val updatedItems = current.items.map { item ->
-                    if (item.id == itemId) relocateItem(item, newPage, free.first, free.second) else item
-                }
-                val updated = current.copy(
-                    pageCount = maxOf(current.pageCount, newPage + 1),
-                    items = updatedItems
-                )
-                _layout.value = updated
-                layoutStore.saveLayout(updated)
-                return@launch
-            }
-
-            val updatedItems = current.items.map { item ->
-                when (item.id) {
-                    itemId -> relocateItem(item, newPage, clampedRow, clampedCol)
-                    occupant?.id -> if (occupant.spanX == 1 && occupant.spanY == 1 && moving.spanX == 1 && moving.spanY == 1) {
-                        relocateItem(item, moving.page, moving.row, moving.col)
-                    } else {
-                        item
-                    }
-                    else -> item
-                }
-            }
-            val updated = current.copy(
-                pageCount = maxOf(current.pageCount, newPage + 1),
-                items = updatedItems
+        updateLayout { current, prefs ->
+            HomeLayoutReducer.moveHomeItem(
+                current = current,
+                itemId = itemId,
+                newPage = newPage,
+                newRow = newRow,
+                newCol = newCol,
+                gridColumns = prefs.gridColumns,
+                gridRows = prefs.gridRows
             )
-            _layout.value = updated
-            layoutStore.saveLayout(updated)
         }
     }
 
-    private fun relocateItem(item: HomeItem, page: Int, row: Int, col: Int): HomeItem = when (item) {
-        is HomeItem.AppShortcut -> item.copy(page = page, row = row, col = col)
-        is HomeItem.PinnedShortcut -> item.copy(page = page, row = row, col = col)
-        is HomeItem.FolderItem -> item.copy(page = page, row = row, col = col)
-        is HomeItem.BuiltInWidget -> item.copy(page = page, row = row, col = col)
-        is HomeItem.SystemWidget -> item.copy(page = page, row = row, col = col)
-    }
+    private fun relocateItem(item: HomeItem, page: Int, row: Int, col: Int): HomeItem =
+        HomeLayoutReducer.relocateItem(item, page, row, col)
 
     fun renameFolder(folderId: String, newTitle: String) {
         viewModelScope.launch {
@@ -861,67 +768,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun dropDrawerAppOnHome(appKey: String, page: Int, row: Int, col: Int, mergeTargetId: String?, addToFolderId: String?) {
-        viewModelScope.launch {
-            val current = _layout.value
-            val prefs = settings.value
-            val clampedRow = row.coerceIn(0, (prefs.gridRows - 1).coerceAtLeast(0))
-            val clampedCol = col.coerceIn(0, (prefs.gridColumns - 1).coerceAtLeast(0))
-
-            if (addToFolderId != null) {
-                val updatedItems = current.items.map { item ->
-                    if (item is HomeItem.FolderItem && item.id == addToFolderId) {
-                        item.copy(appKeys = (item.appKeys + appKey).distinct())
-                    } else item
-                }
-                val updated = current.copy(items = updatedItems)
-                _layout.value = updated
-                layoutStore.saveLayout(updated)
-                return@launch
-            }
-
-            if (mergeTargetId != null) {
-                val target = current.items.firstOrNull { it.id == mergeTargetId } as? HomeItem.AppShortcut
-                if (target != null && target.componentKey != appKey) {
-                    val folder = HomeItem.FolderItem(
-                        id = UUID.randomUUID().toString(),
-                        page = target.page,
-                        row = target.row,
-                        col = target.col,
-                        title = "Папка",
-                        appKeys = listOf(target.componentKey, appKey)
-                    )
-                    val updated = current.copy(items = current.items.filterNot { it.id == target.id } + folder)
-                    _layout.value = updated
-                    layoutStore.saveLayout(updated)
-                    return@launch
-                }
-            }
-
-            // Find exact cell if free, otherwise nearest free slot on page
-            val occupied = current.items.any {
-                it.page == page &&
-                    clampedRow in it.row until (it.row + it.spanY) &&
-                    clampedCol in it.col until (it.col + it.spanX)
-            }
-            val (targetRow, targetCol) = if (!occupied) {
-                clampedRow to clampedCol
-            } else {
-                findFreeRectOnPage(current, page, prefs.gridColumns, prefs.gridRows, 1, 1) ?: return@launch
-            }
-
-            val newItem = HomeItem.AppShortcut(
-                id = UUID.randomUUID().toString(),
+        updateLayout { current, prefs ->
+            HomeLayoutReducer.dropDrawerAppOnHome(
+                current = current,
+                appKey = appKey,
                 page = page,
-                row = targetRow,
-                col = targetCol,
-                componentKey = appKey
+                row = row,
+                col = col,
+                mergeTargetId = mergeTargetId,
+                addToFolderId = addToFolderId,
+                gridColumns = prefs.gridColumns,
+                gridRows = prefs.gridRows
             )
-            val updated = current.copy(
-                pageCount = maxOf(current.pageCount, page + 1),
-                items = current.items + newItem
-            )
-            _layout.value = updated
-            layoutStore.saveLayout(updated)
         }
     }
 
@@ -934,119 +792,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         mergeTargetId: String?,
         addToFolderId: String?
     ) {
-        viewModelScope.launch {
-            val current = _layout.value
-            val prefs = settings.value
-            val clampedRow = row.coerceIn(0, (prefs.gridRows - 1).coerceAtLeast(0))
-            val clampedCol = col.coerceIn(0, (prefs.gridColumns - 1).coerceAtLeast(0))
-
-            if (addToFolderId == folderId) return@launch
-
-            val dockKey = LauncherLayout.dockFolderKey(folderId)
-            var nextDockKeys = current.dockKeys
-            var nextDockFolders = current.dockFolders
-            val withoutFromFolder = if (current.dockFolders.containsKey(dockKey)) {
-                val folder = current.dockFolders[dockKey]
-                if (folder != null) {
-                    val rem = folder.appKeys.filterNot { it == appKey }
-                    val df = current.dockFolders.toMutableMap()
-                    val dk = current.dockKeys.toMutableList()
-                    when {
-                        rem.isEmpty() -> {
-                            df.remove(dockKey)
-                            dk.remove(dockKey)
-                        }
-                        rem.size == 1 -> {
-                            df.remove(dockKey)
-                            val idx = dk.indexOf(dockKey)
-                            if (idx >= 0) dk[idx] = rem.first()
-                        }
-                        else -> df[dockKey] = folder.copy(appKeys = rem)
-                    }
-                    nextDockKeys = dk
-                    nextDockFolders = df
-                }
-                current.items.toMutableList()
-            } else {
-                mutableListOf<HomeItem>().apply {
-                    for (item in current.items) {
-                        if (item is HomeItem.FolderItem && item.id == folderId) {
-                            val remaining = item.appKeys.filterNot { it == appKey }
-                            if (remaining.size == 1) {
-                                add(
-                                    HomeItem.AppShortcut(
-                                        id = UUID.randomUUID().toString(),
-                                        page = item.page,
-                                        row = item.row,
-                                        col = item.col,
-                                        componentKey = remaining.first()
-                                    )
-                                )
-                            } else if (remaining.isNotEmpty()) {
-                                add(item.copy(appKeys = remaining))
-                            }
-                        } else {
-                            add(item)
-                        }
-                    }
-                }
-            }
-
-            val temp = current.copy(items = withoutFromFolder, dockKeys = nextDockKeys, dockFolders = nextDockFolders)
-            if (addToFolderId != null) {
-                val updatedItems = withoutFromFolder.map { item ->
-                    if (item is HomeItem.FolderItem && item.id == addToFolderId) {
-                        item.copy(appKeys = (item.appKeys + appKey).distinct())
-                    } else item
-                }
-                val updated = temp.copy(items = updatedItems)
-                _layout.value = updated
-                layoutStore.saveLayout(updated)
-                return@launch
-            }
-
-            if (mergeTargetId != null) {
-                val target = withoutFromFolder.firstOrNull { it.id == mergeTargetId } as? HomeItem.AppShortcut
-                if (target != null) {
-                    val folder = HomeItem.FolderItem(
-                        id = UUID.randomUUID().toString(),
-                        page = target.page,
-                        row = target.row,
-                        col = target.col,
-                        title = "Папка",
-                        appKeys = listOf(target.componentKey, appKey).distinct()
-                    )
-                    val updated = temp.copy(items = withoutFromFolder.filterNot { it.id == target.id } + folder)
-                    _layout.value = updated
-                    layoutStore.saveLayout(updated)
-                    return@launch
-                }
-            }
-
-            val occupied = withoutFromFolder.any {
-                it.page == page &&
-                    clampedRow in it.row until (it.row + it.spanY) &&
-                    clampedCol in it.col until (it.col + it.spanX)
-            }
-            val (targetRow, targetCol) = if (!occupied) {
-                clampedRow to clampedCol
-            } else {
-                findFreeRectOnPage(temp, page, prefs.gridColumns, prefs.gridRows, 1, 1) ?: return@launch
-            }
-
-            val newItem = HomeItem.AppShortcut(
-                id = UUID.randomUUID().toString(),
+        updateLayout { current, prefs ->
+            HomeLayoutReducer.dropFolderAppOnHome(
+                current = current,
+                folderId = folderId,
+                appKey = appKey,
                 page = page,
-                row = targetRow,
-                col = targetCol,
-                componentKey = appKey
+                row = row,
+                col = col,
+                mergeTargetId = mergeTargetId,
+                addToFolderId = addToFolderId,
+                gridColumns = prefs.gridColumns,
+                gridRows = prefs.gridRows
             )
-            val updated = temp.copy(
-                pageCount = maxOf(temp.pageCount, page + 1),
-                items = withoutFromFolder + newItem
-            )
-            _layout.value = updated
-            layoutStore.saveLayout(updated)
         }
     }
 
@@ -1058,69 +816,18 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         mergeTargetId: String?,
         addToFolderId: String?
     ) {
-        viewModelScope.launch {
-            val current = _layout.value
-            val appKey = current.dockKeys.getOrNull(dockIndex) ?: return@launch
-            val prefs = settings.value
-            val clampedRow = row.coerceIn(0, (prefs.gridRows - 1).coerceAtLeast(0))
-            val clampedCol = col.coerceIn(0, (prefs.gridColumns - 1).coerceAtLeast(0))
-
-            val nextDock = current.dockKeys.toMutableList().apply { removeAt(dockIndex) }
-            val base = current.copy(dockKeys = nextDock)
-
-            if (addToFolderId != null) {
-                val updatedItems = base.items.map { item ->
-                    if (item is HomeItem.FolderItem && item.id == addToFolderId) {
-                        item.copy(appKeys = (item.appKeys + appKey).distinct())
-                    } else item
-                }
-                val updated = base.copy(items = updatedItems)
-                _layout.value = updated
-                layoutStore.saveLayout(updated)
-                return@launch
-            }
-
-            if (mergeTargetId != null) {
-                val target = base.items.firstOrNull { it.id == mergeTargetId } as? HomeItem.AppShortcut
-                if (target != null) {
-                    val folder = HomeItem.FolderItem(
-                        id = UUID.randomUUID().toString(),
-                        page = target.page,
-                        row = target.row,
-                        col = target.col,
-                        title = "Папка",
-                        appKeys = listOf(target.componentKey, appKey).distinct()
-                    )
-                    val updated = base.copy(items = base.items.filterNot { it.id == target.id } + folder)
-                    _layout.value = updated
-                    layoutStore.saveLayout(updated)
-                    return@launch
-                }
-            }
-
-            val occupied = base.items.any {
-                it.page == page &&
-                    clampedRow in it.row until (it.row + it.spanY) &&
-                    clampedCol in it.col until (it.col + it.spanX)
-            }
-            val (targetRow, targetCol) = if (!occupied) {
-                clampedRow to clampedCol
-            } else {
-                findFreeRectOnPage(base, page, prefs.gridColumns, prefs.gridRows, 1, 1) ?: return@launch
-            }
-            val newItem = HomeItem.AppShortcut(
-                id = UUID.randomUUID().toString(),
+        updateLayout { current, prefs ->
+            HomeLayoutReducer.dropDockAppOnHome(
+                current = current,
+                dockIndex = dockIndex,
                 page = page,
-                row = targetRow,
-                col = targetCol,
-                componentKey = appKey
+                row = row,
+                col = col,
+                mergeTargetId = mergeTargetId,
+                addToFolderId = addToFolderId,
+                gridColumns = prefs.gridColumns,
+                gridRows = prefs.gridRows
             )
-            val updated = base.copy(
-                pageCount = maxOf(base.pageCount, page + 1),
-                items = base.items + newItem
-            )
-            _layout.value = updated
-            layoutStore.saveLayout(updated)
         }
     }
 
@@ -1131,8 +838,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         fromDockIndex: Int? = null,
         fromFolderId: String? = null
     ) {
-        viewModelScope.launch {
-            val current = _layout.value
+        updateLayout { current, _ ->
             val dock = current.dockKeys.toMutableList()
             var items = current.items
 
@@ -1145,7 +851,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 if (existingIdx >= 0) dock.removeAt(existingIdx)
                 val dest = targetSlot.coerceIn(0, dock.size)
                 if (dock.size >= 5) {
-                    // Replace slot if dock full
                     val replaceIdx = targetSlot.coerceIn(0, dock.lastIndex)
                     dock[replaceIdx] = appKey
                 } else {
@@ -1178,9 +883,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
             }
 
-            val updated = current.copy(items = items, dockKeys = dock.take(5))
-            _layout.value = updated
-            layoutStore.saveLayout(updated)
+            current.copy(items = items, dockKeys = dock.take(5))
         }
     }
 
@@ -1190,8 +893,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         fromHomeItemId: String? = null,
         fromDockIndex: Int? = null
     ) {
-        viewModelScope.launch {
-            val current = _layout.value
+        updateLayout { current, _ ->
             val dock = current.dockKeys.toMutableList()
             val dockFolders = current.dockFolders.toMutableMap()
             var items = current.items
@@ -1217,57 +919,33 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
             }
 
-            val updated = current.copy(items = items, dockKeys = dock.take(5), dockFolders = dockFolders)
-            _layout.value = updated
-            layoutStore.saveLayout(updated)
+            current.copy(items = items, dockKeys = dock.take(5), dockFolders = dockFolders)
         }
     }
 
     fun dropDockFolderOnHome(dockIndex: Int, page: Int, row: Int, col: Int) {
-        viewModelScope.launch {
-            val current = _layout.value
-            val key = current.dockKeys.getOrNull(dockIndex) ?: return@launch
-            val folder = current.dockFolders[key] ?: return@launch
-            val prefs = settings.value
-            val clampedRow = row.coerceIn(0, (prefs.gridRows - 1).coerceAtLeast(0))
-            val clampedCol = col.coerceIn(0, (prefs.gridColumns - 1).coerceAtLeast(0))
-
-            val nextDock = current.dockKeys.toMutableList().apply { removeAt(dockIndex) }
-            val nextDockFolders = current.dockFolders.toMutableMap().apply { remove(key) }
-            val base = current.copy(dockKeys = nextDock, dockFolders = nextDockFolders)
-
-            val occupied = base.items.any {
-                it.page == page &&
-                    clampedRow in it.row until (it.row + it.spanY) &&
-                    clampedCol in it.col until (it.col + it.spanX)
-            }
-            val (targetRow, targetCol) = if (!occupied) {
-                clampedRow to clampedCol
-            } else {
-                findFreeRectOnPage(base, page, prefs.gridColumns, prefs.gridRows, 1, 1) ?: return@launch
-            }
-            val placed = folder.copy(page = page, row = targetRow, col = targetCol)
-            val updated = base.copy(
-                pageCount = maxOf(base.pageCount, page + 1),
-                items = base.items + placed
+        updateLayout { current, prefs ->
+            HomeLayoutReducer.dropDockFolderOnHome(
+                current = current,
+                dockIndex = dockIndex,
+                page = page,
+                row = row,
+                col = col,
+                gridColumns = prefs.gridColumns,
+                gridRows = prefs.gridRows
             )
-            _layout.value = updated
-            layoutStore.saveLayout(updated)
         }
     }
 
     fun removeFromDockAt(index: Int) {
-        viewModelScope.launch {
-            val current = _layout.value
-            if (index !in current.dockKeys.indices) return@launch
+        updateLayout { current, _ ->
+            if (index !in current.dockKeys.indices) return@updateLayout null
             val dock = current.dockKeys.toMutableList()
             val removedKey = dock.removeAt(index)
             val nextFolders = if (LauncherLayout.isDockFolderKey(removedKey)) {
                 current.dockFolders.toMutableMap().apply { remove(removedKey) }
             } else current.dockFolders
-            val updated = current.copy(dockKeys = dock, dockFolders = nextFolders)
-            _layout.value = updated
-            layoutStore.saveLayout(updated)
+            current.copy(dockKeys = dock, dockFolders = nextFolders)
         }
     }
 
@@ -1844,20 +1522,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         rows: Int,
         spanX: Int,
         spanY: Int
-    ): Pair<Int, Int>? {
-        val pageItems = layout.items.filter { it.page == page }
-        for (r in 0..(rows - spanY)) {
-            for (c in 0..(cols - spanX)) {
-                val overlaps = pageItems.any { item ->
-                    val rOverlap = r < item.row + item.spanY && r + spanY > item.row
-                    val cOverlap = c < item.col + item.spanX && c + spanX > item.col
-                    rOverlap && cOverlap
-                }
-                if (!overlaps) return r to c
-            }
-        }
-        return null
-    }
+    ): Pair<Int, Int>? = HomeLayoutReducer.findFreeRectOnPage(layout, page, cols, rows, spanX, spanY)
 
     override fun onCleared() {
         super.onCleared()

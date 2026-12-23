@@ -31,6 +31,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -55,6 +57,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -82,6 +86,8 @@ import com.herlauncher.app.model.HomeItem
 import com.herlauncher.app.model.LauncherLayout
 import com.herlauncher.app.model.LauncherSettings
 import com.herlauncher.app.model.SwipeDownAction
+import com.herlauncher.app.model.computeDropTarget
+import com.herlauncher.app.model.isMoveBlockedByLayoutLock
 import com.herlauncher.app.service.HerLockAccessibilityService
 import com.herlauncher.app.theme.HerLauncherTheme
 import com.herlauncher.app.ui.components.AddWidgetSheet
@@ -497,6 +503,40 @@ private fun HerLauncherRoot(
         dragSession?.source is DragSource.Folder &&
         (folderCardBounds == null || folderCardBounds?.contains(dragSession!!.pointerRootOffset) != true)
 
+    val latestDragSession = rememberUpdatedState(dragSession)
+    val latestRootTopLeft = rememberUpdatedState(rootWindowTopLeft)
+    val latestGridBounds = rememberUpdatedState(gridBounds)
+    val latestDockBounds = rememberUpdatedState(dockBounds)
+    val latestTopRemoveBounds = rememberUpdatedState(topRemoveBounds)
+    val latestTopInfoBounds = rememberUpdatedState(topInfoBounds)
+    val latestTopUninstallBounds = rememberUpdatedState(topUninstallBounds)
+    val latestFolderCardBounds = rememberUpdatedState(folderCardBounds)
+    val latestLayout = rememberUpdatedState(layout)
+    val latestSettings = rememberUpdatedState(settings)
+    val latestCurrentHomePage = rememberUpdatedState(currentHomePage)
+
+    fun resolveCurrentDropTarget(session: DragSession?): DropTarget? {
+        if (session == null || !session.hasEnteredDrag) return null
+        val curFolderBounds = latestFolderCardBounds.value
+        val fromFolderOutside = session.source is DragSource.Folder &&
+            (curFolderBounds == null || !curFolderBounds.contains(session.pointerRootOffset))
+        if (session.source is DragSource.Folder && !fromFolderOutside) return null
+        val curLayout = latestLayout.value
+        return computeDropTarget(
+            session = session,
+            gridBounds = latestGridBounds.value,
+            dockBounds = latestDockBounds.value,
+            topRemoveBounds = latestTopRemoveBounds.value,
+            topInfoBounds = latestTopInfoBounds.value,
+            topUninstallBounds = latestTopUninstallBounds.value,
+            layout = curLayout,
+            dockCount = curLayout.dockKeys.size,
+            settings = latestSettings.value,
+            currentPage = latestCurrentHomePage.value,
+            hitSlopPx = hitSlopPx
+        )
+    }
+
     val activeDropTarget = remember(
         dragSession,
         isDraggingFromFolderOutside,
@@ -528,16 +568,13 @@ private fun HerLauncherRoot(
         }
     }
 
-    val onDragDelta: (Offset) -> Unit = { delta ->
-        val cur = dragSession
+    val onDragPointerRoot: (Offset) -> Unit = { nextPointer ->
+        val cur = latestDragSession.value
         if (cur != null) {
-            val isHomeLockedMove = settings.lockHomeLayout &&
-                (cur.source is DragSource.Home ||
-                    cur.source is DragSource.Dock ||
-                    cur.source is DragSource.DockFolder ||
-                    cur.source is DragSource.Folder)
-            val nextPointer = cur.pointerRootOffset + delta
-            val nextDist = cur.totalDragDistancePx + hypot(delta.x, delta.y)
+            val isHomeLockedMove = isMoveBlockedByLayoutLock(cur.source, latestSettings.value.lockHomeLayout)
+            val stepDist = hypot(nextPointer.x - cur.pointerRootOffset.x, nextPointer.y - cur.pointerRootOffset.y)
+            val straightDist = hypot(nextPointer.x - cur.startRootOffset.x, nextPointer.y - cur.startRootOffset.y)
+            val nextDist = maxOf(cur.totalDragDistancePx + stepDist, straightDist)
             dragSession = cur.copy(
                 pointerRootOffset = nextPointer,
                 totalDragDistancePx = nextDist,
@@ -546,40 +583,58 @@ private fun HerLauncherRoot(
         }
     }
 
+    // Position updates flow through the non-scrolling Root window tracker so page scrolls never corrupt coordinates.
+    val onDragDelta: (Offset) -> Unit = { _ -> }
+
     val onDragCancel: () -> Unit = {
-        dragSession = null
+        val cur = latestDragSession.value
+        // Ignore child disposal cancellations (e.g. off-screen HorizontalPager page recycling) while dragging.
+        if (cur != null && !cur.hasEnteredDrag) {
+            dragSession = null
+        }
     }
 
     val onDragEnd: () -> Unit = {
-        val session = dragSession
-        val dropTarget = activeDropTarget
+        val session = latestDragSession.value
         dragSession = null
 
         if (session != null) {
+            val dropTarget = resolveCurrentDropTarget(session)
+            val curSettings = latestSettings.value
             if (!session.hasEnteredDrag) {
-                when (val src = session.source) {
-                    is DragSource.Home -> when (val item = src.item) {
-                        is HomeItem.AppShortcut -> {
-                            appMap[item.componentKey]?.let { app ->
-                                contextTargetApp = AppContextRequest(app, item, null, null)
+                if (isMoveBlockedByLayoutLock(session.source, curSettings.lockHomeLayout) &&
+                    session.totalDragDistancePx >= dragThresholdPx * 2f
+                ) {
+                    Toast.makeText(
+                        context,
+                        "Рабочий стол заблокирован в настройках",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    when (val src = session.source) {
+                        is DragSource.Home -> when (val item = src.item) {
+                            is HomeItem.AppShortcut -> {
+                                appMap[item.componentKey]?.let { app ->
+                                    contextTargetApp = AppContextRequest(app, item, null, null)
+                                }
                             }
+                            is HomeItem.PinnedShortcut -> contextTargetPinnedShortcut = item
+                            is HomeItem.FolderItem -> contextTargetFolder = item to null
+                            is HomeItem.BuiltInWidget,
+                            is HomeItem.SystemWidget -> contextTargetWidget = item
                         }
-                        is HomeItem.PinnedShortcut -> contextTargetPinnedShortcut = item
-                        is HomeItem.FolderItem -> contextTargetFolder = item to null
-                        is HomeItem.BuiltInWidget,
-                        is HomeItem.SystemWidget -> contextTargetWidget = item
-                    }
-                    is DragSource.Dock -> {
-                        contextTargetApp = AppContextRequest(src.app, null, src.index, null)
-                    }
-                    is DragSource.DockFolder -> {
-                        contextTargetFolder = src.folder to src.index
-                    }
-                    is DragSource.Drawer -> {
-                        contextTargetApp = AppContextRequest(src.app, null, null, null)
-                    }
-                    is DragSource.Folder -> {
-                        contextTargetApp = AppContextRequest(src.app, null, null, src.folderId)
+                        is DragSource.Dock -> {
+                            contextTargetApp = AppContextRequest(src.app, null, src.index, null)
+                        }
+                        is DragSource.DockFolder -> {
+                            contextTargetFolder = src.folder to src.index
+                        }
+                        is DragSource.Drawer -> {
+                            contextTargetApp = AppContextRequest(src.app, null, null, null)
+                        }
+                        is DragSource.Folder -> {
+                            contextTargetApp = AppContextRequest(src.app, null, null, src.folderId)
+                        }
                     }
                 }
             } else {
@@ -1121,10 +1176,44 @@ private fun HerLauncherRoot(
             }
         }
 
+        val latestOnDragPointerRoot = rememberUpdatedState(onDragPointerRoot)
+        val latestOnDragEnd = rememberUpdatedState(onDragEnd)
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .onGloballyPositioned { rootWindowTopLeft = it.boundsInWindow().topLeft }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        var endedNormally = false
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                val session = latestDragSession.value
+                                if (!change.pressed) {
+                                    if (session != null) {
+                                        change.consume()
+                                        latestOnDragEnd.value.invoke()
+                                    }
+                                    endedNormally = true
+                                    break
+                                }
+                                if (session != null) {
+                                    val nextRoot = latestRootTopLeft.value + change.position
+                                    if (nextRoot != session.pointerRootOffset) {
+                                        latestOnDragPointerRoot.value.invoke(nextRoot)
+                                    }
+                                }
+                            }
+                        } finally {
+                            if (!endedNormally && latestDragSession.value != null) {
+                                dragSession = null
+                            }
+                        }
+                    }
+                }
         ) {
             if (isHomeVisible) {
                 if (!settings.debugCheckerboard && opticalBackdrop != null) {
@@ -1252,7 +1341,9 @@ private fun HerLauncherRoot(
                             activeSettingsPage = SettingsPage.HOME_GESTURES
                         }
                     },
-                    onLongPressEmptySpace = { showHomeOptions = true },
+                    onLongPressEmptySpace = {
+                        if (latestDragSession.value == null) showHomeOptions = true
+                    },
                     onDoubleTapEmptySpace = {
                         when (settings.doubleTapAction) {
                             DoubleTapAction.LOCK_SCREEN -> {
@@ -1776,105 +1867,4 @@ private fun HerLauncherRoot(
             )
         }
     }
-}
-
-private fun Rect.inflateForHit(slop: Float): Rect = Rect(
-    left = left - slop * 0.4f,
-    top = top - slop,
-    right = right + slop * 0.4f,
-    bottom = bottom + slop
-)
-
-private fun computeDropTarget(
-    session: DragSession?,
-    gridBounds: Rect?,
-    dockBounds: Rect?,
-    topRemoveBounds: Rect?,
-    topInfoBounds: Rect?,
-    topUninstallBounds: Rect?,
-    layout: LauncherLayout,
-    dockCount: Int,
-    settings: LauncherSettings,
-    currentPage: Int,
-    hitSlopPx: Float
-): DropTarget? {
-    if (session == null || !session.hasEnteredDrag) return null
-    val p = session.pointerRootOffset
-
-    if (session.app != null && !session.app.isSystemApp &&
-        topUninstallBounds?.inflateForHit(hitSlopPx)?.contains(p) == true
-    ) {
-        return DropTarget.TopUninstall
-    }
-    if (session.app != null &&
-        topInfoBounds?.inflateForHit(hitSlopPx)?.contains(p) == true
-    ) {
-        return DropTarget.TopAppInfo
-    }
-    if (topRemoveBounds?.inflateForHit(hitSlopPx)?.contains(p) == true) {
-        return DropTarget.TopRemove
-    }
-
-    val canDropInDock = session.app != null || session.homeItem is HomeItem.FolderItem
-    if (canDropInDock && dockBounds != null) {
-        val dockHitRect = dockBounds.inflateForHit(hitSlopPx)
-        if (dockHitRect.contains(p)) {
-            val isFromDock = session.source is DragSource.Dock || session.source is DragSource.DockFolder
-            val targetCount = if (isFromDock) {
-                dockCount.coerceIn(1, 5)
-            } else {
-                (dockCount + 1).coerceIn(1, 5)
-            }
-            val fraction = ((p.x - dockBounds.left) / dockBounds.width.coerceAtLeast(1f)).coerceIn(0f, 0.9999f)
-            val slot = (fraction * targetCount).toInt().coerceIn(0, targetCount - 1)
-            return DropTarget.DockSlot(slot)
-        }
-    }
-
-    if (gridBounds != null && gridBounds.width > 0f && gridBounds.height > 0f) {
-        val gridHitRect = Rect(
-            left = gridBounds.left - hitSlopPx,
-            top = gridBounds.top - hitSlopPx * 0.5f,
-            right = gridBounds.right + hitSlopPx,
-            bottom = gridBounds.bottom + hitSlopPx * 0.5f
-        )
-        if (gridHitRect.contains(p)) {
-            val cols = settings.gridColumns.coerceAtLeast(1)
-            val rows = settings.gridRows.coerceAtLeast(1)
-            val col = (((p.x - gridBounds.left) / gridBounds.width) * cols).toInt().coerceIn(0, cols - 1)
-            val row = (((p.y - gridBounds.top) / gridBounds.height) * rows).toInt().coerceIn(0, rows - 1)
-
-            val draggedHomeId = (session.source as? DragSource.Home)?.item?.id
-            val isDraggingSingleApp = session.app != null &&
-                session.homeItem !is HomeItem.FolderItem &&
-                session.homeItem !is HomeItem.BuiltInWidget &&
-                session.homeItem !is HomeItem.SystemWidget
-
-            if (isDraggingSingleApp) {
-                val occupant = layout.items.firstOrNull {
-                    it.id != draggedHomeId &&
-                        it.page == currentPage &&
-                        row in it.row until (it.row + it.spanY) &&
-                        col in it.col until (it.col + it.spanX)
-                }
-                when (occupant) {
-                    is HomeItem.FolderItem -> {
-                        val originFolderId = (session.source as? DragSource.Folder)?.folderId
-                        if (occupant.id != originFolderId) {
-                            return DropTarget.AddToFolder(occupant.id, currentPage, row, col)
-                        }
-                    }
-                    is HomeItem.AppShortcut -> {
-                        if (occupant.componentKey != session.app?.key) {
-                            return DropTarget.MergeIntoFolder(occupant.id, currentPage, row, col)
-                        }
-                    }
-                    else -> Unit
-                }
-            }
-            return DropTarget.HomeCell(currentPage, row, col)
-        }
-    }
-
-    return null
 }

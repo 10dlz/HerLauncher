@@ -62,6 +62,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +78,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -143,7 +145,11 @@ fun MaterialYouWidgetCard(
         animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium),
         label = "widget_scale"
     )
-    val boxBounds = remember { arrayOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var widgetLayoutCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDrag by rememberUpdatedState(onDrag)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
 
     val glassAlpha = if (useGlassSurface) (if (isDark) 0.72f else 0.78f) else 0.94f
     val glassRim = Brush.verticalGradient(
@@ -189,6 +195,7 @@ fun MaterialYouWidgetCard(
         BuiltInWidgetType.BATTERY_DEVICE -> null
     }
 
+    val latestClickAction by rememberUpdatedState(clickAction)
     val cardModifier = modifier
         .fillMaxSize()
         .graphicsLayer {
@@ -196,29 +203,30 @@ fun MaterialYouWidgetCard(
             scaleY = scale
             alpha = if (isHiddenForDrag) 0f else 1f
         }
-        .onGloballyPositioned { boxBounds[0] = it.boundsInWindow() }
-        .then(
-            if (clickAction != null) {
-                Modifier.clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = clickAction
-                )
-            } else Modifier
+        .onGloballyPositioned { widgetLayoutCoords = it }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = { latestClickAction?.invoke() }
         )
         .pointerInput(widget.id) {
             detectDragGesturesAfterLongPress(
                 onDragStart = { localOffset ->
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    val origin = boxBounds[0]?.topLeft ?: Offset.Zero
-                    onDragStart(origin + localOffset)
+                    val coords = widgetLayoutCoords
+                    val windowPos = if (coords != null && coords.isAttached) {
+                        coords.localToWindow(localOffset)
+                    } else {
+                        localOffset
+                    }
+                    latestOnDragStart(windowPos)
                 },
                 onDrag = { change, dragAmount ->
                     change.consume()
-                    onDrag(dragAmount)
+                    latestOnDrag(dragAmount)
                 },
-                onDragEnd = onDragEnd,
-                onDragCancel = onDragCancel
+                onDragEnd = { latestOnDragEnd() },
+                onDragCancel = { latestOnDragCancel() }
             )
         }
 
